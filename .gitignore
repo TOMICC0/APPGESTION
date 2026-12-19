@@ -5,4 +5,7 @@ inventario.db
 build/
 dist/
 *.spec
+.codex_sync_backup/
+app-launch*.log
+app-visible*.log
 
