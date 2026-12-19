@@ -22,7 +22,7 @@ jobs:
           python -m pip install -r requirements.txt
       - name: Build single executable
         run: |
-          pyinstaller --noconfirm --clean --onefile --windowed --name Proyecto-App --collect-all customtkinter app.py
+          pyinstaller --noconfirm --clean --onefile --windowed --name Proyecto-App --collect-all customtkinter --add-data "assets;assets" app.py
       - name: Publish version
         env:
           GH_TOKEN: ${{ github.token }}

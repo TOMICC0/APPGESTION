@@ -1,37 +1,53 @@
-# Proyecto-App
+# Gestor Pro | Precios y Stock
 
-Gestor de precios, inventario y ventas para Windows. El programa se entrega como un único archivo: **Proyecto-App.exe**, con Python y las dependencias incluidos.
+Aplicación de escritorio para Windows con dashboard, listas de proveedor, inventario, caja e historial de ventas.
 
 ## Descargar y usar
 
-Abre [la última versión](https://github.com/MrHoliz/Proyecto-App/releases/latest) y descarga **Proyecto-App.exe**. Guárdalo en una carpeta donde puedas escribir, por ejemplo Descargas o Documentos, y ábrelo con doble clic. No hace falta instalar Python.
+Descarga **Proyecto-App.exe** desde [GitHub Releases](https://github.com/TOMICC0/APPGESTION/releases) y ábrelo con doble clic. El ejecutable incluye Python y sus dependencias.
 
-La base de datos se guarda en `%LOCALAPPDATA%\\Proyecto-App\\inventario.db` y los reportes en `%LOCALAPPDATA%\\Proyecto-App\\Reportes`. Si había una base de datos junto a una versión anterior del ejecutable, se copia automáticamente al primer inicio.
+Los datos se guardan en %LOCALAPPDATA%\Proyecto-App\inventario.db. En esa misma carpeta están Reportes y Backups. Al iniciar la v3 se agregan las columnas y tablas faltantes a las bases anteriores. Los tickets anteriores conservan su importe y se muestran con el medio de pago «Sin especificar». La ganancia del dashboard se calcula para los tickets con costo registrado.
 
-Cuando se publica una versión nueva, al abrir la app aparece una pregunta para instalarla. Puedes aceptar o rechazarla; si la rechazas, volverá a preguntarte en la próxima apertura. La descarga se verifica con SHA-256 antes de reemplazar el ejecutable. Las actualizaciones necesitan conexión a Internet y que el repositorio y sus versiones sean públicos.
+En el ejecutable, la app comprueba si hay una versión disponible y requiere tu autorización para instalarla. El instalador verifica el archivo con el SHA-256 publicado.
 
-## Publicar una actualización
+## Operaciones principales
 
-Haz los cambios en `main` y aumenta `VERSION` en [version.py](version.py), por ejemplo de `1.0.0` a `1.0.1`. GitHub Actions construye el ejecutable para Windows y publica una nueva versión con el archivo y su SHA-256. Si el número de versión ya existe, el flujo no reemplaza la versión publicada.
+- **Inicio** muestra la facturación de hoy, tickets y ganancia estimada del mes, ventas diarias y artículos críticos.
+- **Actualizar Precios** acepta Excel, CSV y tablas de PDF. Elige el archivo, ajusta las columnas o carga el perfil del proveedor y pulsa **Analizar y ver vista previa**. Puedes filtrar y excluir filas. **Aplicar Cambios** crea un respaldo, actualiza la base y exporta el Excel. **Deshacer última actualización** revierte el lote sin sustituir el stock actual. Los productos creados en el lote que ya tienen movimientos o ventas se archivan para conservar su historial.
+- **Inventario y Stock** permite crear, editar, archivar y reactivar productos. En **Ajustar Stock** escribe una variación con signo y selecciona el motivo. El pedido de reposición sugiere unidades para superar el stock mínimo.
+- **Caja Rápida** acepta lectores que envían un código seguido de Enter. Cada lectura agrega una unidad. Revisa el descuento, el medio de pago y el vuelto antes de confirmar. Puedes guardar el último comprobante como TXT.
+- **Historial de Ventas** filtra por fechas en formato AAAA-MM-DD, pago y número de ticket. Anular conserva el ticket y devuelve las unidades al stock. El cierre exporta los resultados filtrados y resume las ventas confirmadas por medio de pago.
+- **Configuración** guarda el tema, los valores iniciales de IVA y margen, el nombre del comercio y el logo. Al cerrar se crea una copia de la base. Al restaurar una copia también se respalda la base activa.
 
-## Compilar manualmente en Windows
-
-Con Python 3.12 instalado, abre PowerShell en la raíz del repositorio y ejecuta:
-
-```powershell
-.\\build.ps1
-```
-
-El resultado estará en `dist\\Proyecto-App.exe`. El archivo se puede copiar y ejecutar por sí solo.
+Usa **Ctrl+F** para enfocar el buscador en Inventario, Caja e Historial.
 
 ## Desarrollo local
 
-Con Python 3.12:
+Con Python 3.12 en PowerShell:
 
-```powershell
+~~~powershell
 python -m venv .venv
-.\\.venv\\Scripts\\python.exe -m pip install -r requirements.txt
-.\\.venv\\Scripts\\python.exe app.py
-```
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe app.py
+~~~
 
-Las listas del proveedor pueden ser XLSX, CSV o PDF tabular y deben incluir columnas de código y costo o precio.
+Para probar con una ferretería de ejemplo, genera y abre la base de demostración separada. El generador vuelve a cargar los datos de esa demo cada vez que se ejecuta.
+
+~~~powershell
+.\.venv\Scripts\python.exe generate_samples.py
+$env:GESTOR_PRO_DATA_DIR = Join-Path $env:LOCALAPPDATA 'Proyecto-App-Demo'
+.\.venv\Scripts\python.exe app.py
+Remove-Item Env:GESTOR_PRO_DATA_DIR
+~~~
+
+El Excel de proveedor de prueba queda en %LOCALAPPDATA%\Proyecto-App-Demo\lista_proveedor_nueva.xlsx.
+
+## Compilación en Windows
+
+Ejecuta .\build.ps1 en la raíz del proyecto. El resultado será dist\Proyecto-App.exe. Si las dependencias ya están instaladas, puedes ejecutar PyInstaller directamente.
+
+~~~powershell
+.\.venv\Scripts\python.exe -m PyInstaller --noconfirm --clean --onefile --windowed --name Proyecto-App --collect-all customtkinter --add-data "assets;assets" app.py
+~~~
+
+Puedes añadir assets/logo.png y assets/icon.ico antes de compilar. En GitHub, el flujo de main genera el ejecutable y publica la versión de version.py si su etiqueta todavía no existe.

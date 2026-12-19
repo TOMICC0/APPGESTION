@@ -1,9 +1,11 @@
 """Crea inventario de demostración y una lista nueva de proveedor."""
+from datetime import datetime, timedelta
+import os
 from pathlib import Path
-import pandas as pd
-import database as db
 
-BASE = Path(__file__).resolve().parent
+import pandas as pd
+
+BASE = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / "Proyecto-App-Demo"
 
 PRODUCTOS = [
     ("FER-001", "Martillo carpintero 500 g", 5200, 12900, 18, 5),
@@ -25,11 +27,25 @@ PRODUCTOS = [
 
 
 def main():
+    os.environ["GESTOR_PRO_DATA_DIR"] = str(BASE)
+    import database as db
+
+    db.inicializar_db()
     db.importar_maestro([
         {"codigo": c, "producto": p, "costo_actual": costo, "precio_venta": precio,
          "stock_actual": stock, "stock_minimo": minimo}
         for c, p, costo, precio, stock, minimo in PRODUCTOS
     ], reemplazar=True)
+    for indice, p in enumerate(db.buscar_productos()):
+        db.guardar_producto({**p, "categoria": "Herramientas" if indice % 3 else "Accesorios",
+                             "marca": "Ferro", "unidad": "unidad", "proveedor": "Ferretería Demo"}, nuevo=False)
+    for dias in range(6, -1, -1):
+        pago = db.PAGOS[dias % len(db.PAGOS)]
+        ticket = db.registrar_ticket({"FER-001": 1, "FER-012": dias + 1}, pago, descuento=dias)
+        momento = (datetime.now() - timedelta(days=dias)).isoformat(timespec="seconds")
+        with db.conectar() as conn:
+            conn.execute("UPDATE ventas SET fecha_hora=? WHERE id=?", (momento, ticket["id"]))
+            conn.execute("UPDATE movimientos_stock SET fecha_hora=? WHERE venta_id=?", (momento, ticket["id"]))
     nuevos = [
         ("FER-001", "Martillo carpintero 500 g", 5600),   # aumento
         ("FER-002", "Destornillador Phillips mediano", 1800),  # igual
@@ -44,7 +60,13 @@ def main():
         ("FER-016", "Sierra de arco 12 pulgadas", 6300),
         ("FER-017", "Juego de llaves Allen 9 piezas", 4800),
     ]
-    pd.DataFrame(nuevos, columns=["Codigo", "Producto", "Costo"]).to_excel(BASE / "lista_proveedor_nueva.xlsx", index=False)
+    lista = pd.DataFrame(nuevos, columns=["Codigo", "Producto", "Costo_Nuevo"])
+    lista["Marca"] = "Ferro"
+    lista["Unidad"] = "unidad"
+    lista.to_excel(BASE / "lista_proveedor_nueva.xlsx", index=False)
+    db.guardar_perfil("Ferretería Demo", {"codigo": "Codigo", "producto": "Producto", "costo": "Costo_Nuevo",
+                                        "marca": "Marca", "unidad": "Unidad"})
+    db.guardar_configuracion({"comercio": "Ferretería Demo"})
     print(f"Base lista: {BASE / 'inventario.db'} (15 productos)")
     print(f"Lista de proveedor: {BASE / 'lista_proveedor_nueva.xlsx'} (12 artículos)")
 

@@ -2,7 +2,12 @@
 from __future__ import annotations
 
 import sqlite3
-from paths import DB_PATH, migrate_legacy_database
+import json
+from datetime import date, datetime, timedelta
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from pathlib import Path
+from uuid import uuid4
+from paths import DB_PATH, BACKUP_DIR, migrate_legacy_database
 from typing import Iterable
 
 
@@ -20,17 +25,19 @@ def _normalizar_codigo(codigo: object) -> str:
     return " ".join(str(codigo or "").strip().upper().split())
 
 
-def conectar() -> sqlite3.Connection:
-    conn = sqlite3.connect(DB_PATH, factory=_Connection)
+def conectar(ruta=None) -> sqlite3.Connection:
+    conn = sqlite3.connect(DB_PATH if ruta is None else ruta, factory=_Connection)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     return conn
 
 
-def inicializar_db() -> None:
-    migrate_legacy_database()
-    with conectar() as conn:
+def inicializar_db(ruta=None) -> None:
+    if ruta is None:
+        migrate_legacy_database()
+    with conectar(ruta) as conn:
         conn.executescript("""
+            BEGIN IMMEDIATE;
             CREATE TABLE IF NOT EXISTS productos (
                 codigo TEXT PRIMARY KEY,
                 producto TEXT NOT NULL,
@@ -49,7 +56,36 @@ def inicializar_db() -> None:
                 FOREIGN KEY(codigo_producto) REFERENCES productos(codigo)
             );
             CREATE INDEX IF NOT EXISTS idx_ventas_fecha ON ventas(fecha_hora);
+            CREATE TABLE IF NOT EXISTS venta_items (
+                venta_id INTEGER NOT NULL REFERENCES ventas(id),
+                codigo TEXT NOT NULL REFERENCES productos(codigo),
+                producto TEXT NOT NULL, cantidad INTEGER NOT NULL CHECK(cantidad > 0),
+                precio_unitario REAL NOT NULL, costo_unitario REAL NOT NULL,
+                total REAL NOT NULL, PRIMARY KEY (venta_id, codigo)
+            );
+            CREATE TABLE IF NOT EXISTS movimientos_stock (
+                id INTEGER PRIMARY KEY, fecha_hora TEXT NOT NULL,
+                codigo TEXT NOT NULL REFERENCES productos(codigo),
+                cantidad INTEGER NOT NULL, anterior INTEGER NOT NULL, nuevo INTEGER NOT NULL,
+                motivo TEXT NOT NULL, venta_id INTEGER REFERENCES ventas(id)
+            );
+            CREATE TABLE IF NOT EXISTS proveedores (
+                nombre TEXT PRIMARY KEY COLLATE NOCASE, mapeo TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS historial_actualizaciones (
+                id INTEGER PRIMARY KEY, fecha_hora TEXT NOT NULL, proveedor TEXT NOT NULL,
+                archivo TEXT NOT NULL, cambios TEXT NOT NULL, respaldo TEXT NOT NULL,
+                deshecho_en TEXT
+            );
+            CREATE TABLE IF NOT EXISTS configuracion (
+                clave TEXT PRIMARY KEY, valor TEXT NOT NULL
+            );
         """)
+        for tabla, columnas in MIGRACIONES.items():
+            presentes = {r["name"] for r in conn.execute(f"PRAGMA table_info({tabla})")}
+            for columna, definicion in columnas.items():
+                if columna not in presentes:
+                    conn.execute(f"ALTER TABLE {tabla} ADD COLUMN {columna} {definicion}")
 
 
 def importar_maestro(filas: Iterable[dict], reemplazar: bool = False) -> int:
@@ -58,6 +94,9 @@ def importar_maestro(filas: Iterable[dict], reemplazar: bool = False) -> int:
     n = 0
     with conectar() as conn:
         if reemplazar:
+            conn.execute("DELETE FROM movimientos_stock")
+            conn.execute("DELETE FROM venta_items")
+            conn.execute("DELETE FROM historial_actualizaciones")
             conn.execute("DELETE FROM ventas")
             conn.execute("DELETE FROM productos")
         for f in filas:
@@ -78,11 +117,12 @@ def importar_maestro(filas: Iterable[dict], reemplazar: bool = False) -> int:
     return n
 
 
-def buscar_productos(consulta: str = "") -> list[dict]:
-    inicializar_db()
-    q = f"%{consulta.strip()}%"
+def buscar_productos(consulta: str = "", *, incluir_archivados: bool = False) -> list[dict]:
+    q = "%" + consulta.strip().replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%"
     with conectar() as conn:
-        rows = conn.execute("SELECT * FROM productos WHERE codigo LIKE ? OR producto LIKE ? ORDER BY producto", (q, q)).fetchall()
+        rows = conn.execute("""SELECT * FROM productos
+            WHERE (? OR activo=1) AND (codigo LIKE ? ESCAPE '!' OR producto LIKE ? ESCAPE '!')
+            ORDER BY producto COLLATE NOCASE""", (incluir_archivados, q, q)).fetchall()
     return [dict(r) for r in rows]
 
 
@@ -111,11 +151,7 @@ def agregar_producto(codigo: str, producto: str, costo: float = 0, precio: float
 def reponer_stock(codigo: str, cantidad: int) -> int:
     if cantidad <= 0:
         raise ValueError("La cantidad de reposición debe ser mayor que cero.")
-    with conectar() as conn:
-        cur = conn.execute("UPDATE productos SET stock_actual=stock_actual+? WHERE codigo=?", (cantidad, _normalizar_codigo(codigo)))
-        if not cur.rowcount:
-            raise ValueError("No se encontró el producto.")
-        return conn.execute("SELECT stock_actual FROM productos WHERE codigo=?", (_normalizar_codigo(codigo),)).fetchone()[0]
+    return ajustar_stock(codigo, cantidad, "Reposición")
 
 
 def actualizar_stock_minimo(codigo: str, minimo: int) -> None:
@@ -128,27 +164,348 @@ def actualizar_stock_minimo(codigo: str, minimo: int) -> None:
 
 
 def registrar_venta(codigo: str, cantidad: int) -> float:
-    if cantidad <= 0:
-        raise ValueError("La cantidad debe ser mayor que cero.")
-    codigo = _normalizar_codigo(codigo)
-    from datetime import datetime
-    with conectar() as conn:
-        producto = conn.execute("SELECT precio_venta,stock_actual FROM productos WHERE codigo=?", (codigo,)).fetchone()
-        if not producto:
-            raise ValueError("No se encontró el producto.")
-        if producto["stock_actual"] < cantidad:
-            raise ValueError(f"Stock insuficiente. Disponible: {producto['stock_actual']}.")
-        precio = float(producto["precio_venta"])
-        total = round(precio * cantidad, 2)
-        conn.execute("UPDATE productos SET stock_actual=stock_actual-? WHERE codigo=?", (cantidad, codigo))
-        conn.execute("INSERT INTO ventas(fecha_hora,codigo_producto,cantidad,precio_unitario,total) VALUES(?,?,?,?,?)",
-                     (datetime.now().isoformat(timespec="seconds"), codigo, cantidad, precio, total))
-    return total
+    return registrar_ticket({codigo: cantidad}, "Sin especificar")["total"]
 
 
 def resumen_ventas_hoy() -> tuple[int, float]:
-    from datetime import date
     with conectar() as conn:
-        row = conn.execute("SELECT COALESCE(SUM(cantidad),0),COALESCE(SUM(total),0) FROM ventas WHERE date(fecha_hora)=?", (date.today().isoformat(),)).fetchone()
+        row = conn.execute("""SELECT COUNT(*), COALESCE(SUM(total),0) FROM ventas
+            WHERE date(fecha_hora)=? AND anulada=0""", (date.today().isoformat(),)).fetchone()
     return int(row[0]), float(row[1])
 
+
+MIGRACIONES = {
+    "productos": {
+        **{campo: "TEXT NOT NULL DEFAULT ''" for campo in ("categoria", "marca", "unidad", "proveedor")},
+        "activo": "INTEGER NOT NULL DEFAULT 1 CHECK(activo IN (0,1))",
+    },
+    "ventas": {
+        "medio_pago": "TEXT NOT NULL DEFAULT 'Sin especificar'",
+        "descuento": "REAL NOT NULL DEFAULT 0",
+        "recibido": "REAL",
+        "vuelto": "REAL NOT NULL DEFAULT 0",
+        "anulada": "INTEGER NOT NULL DEFAULT 0 CHECK(anulada IN (0,1))",
+        "anulada_en": "TEXT",
+    },
+}
+AJUSTES = ("Reposición", "Rotura", "Conteo físico", "Devolución")
+PAGOS = ("Efectivo", "Transferencia", "Débito", "Crédito")
+CONFIG_INICIAL = {"comercio": "Gestor Pro", "logo": "", "iva": "21", "margen": "35", "tema": "dark"}
+CAMPOS_PRECIO = ("producto", "costo_actual", "precio_venta", "categoria", "marca", "unidad", "proveedor")
+
+
+def ahora():
+    return datetime.now().isoformat(timespec="seconds")
+
+
+def decimal_positivo(valor):
+    try:
+        numero = Decimal(str(valor).strip().replace(",", "."))
+        if not numero.is_finite() or not 0 <= numero <= Decimal("999999999999999"):
+            raise ValueError
+        return numero
+    except (InvalidOperation, ValueError):
+        raise ValueError("Ingresa un número válido y mayor o igual a cero.") from None
+
+
+def dinero(valor):
+    return decimal_positivo(valor).quantize(Decimal(".01"), rounding=ROUND_HALF_UP)
+
+
+def guardar_producto(datos, *, nuevo):
+    codigo = _normalizar_codigo(datos["codigo"])
+    nombre = datos["producto"].strip()
+    minimo = int(datos.get("stock_minimo", 5))
+    if not codigo or not nombre or minimo < 0:
+        raise ValueError("Completa código, nombre y un mínimo mayor o igual a cero.")
+    valores = (nombre, float(dinero(datos["costo_actual"])), float(dinero(datos["precio_venta"])), minimo,
+               *(datos.get(campo, "").strip() for campo in ("categoria", "marca", "unidad", "proveedor")))
+    with conectar() as conn:
+        if nuevo:
+            if conn.execute("SELECT 1 FROM productos WHERE codigo=?", (codigo,)).fetchone():
+                raise ValueError("El código ya existe. Si está archivado, puedes reactivarlo.")
+            conn.execute("""INSERT INTO productos(producto,costo_actual,precio_venta,stock_minimo,
+                categoria,marca,unidad,proveedor,codigo,stock_actual) VALUES(?,?,?,?,?,?,?,?,?,0)""", (*valores, codigo))
+        elif not conn.execute("""UPDATE productos SET producto=?,costo_actual=?,precio_venta=?,
+                stock_minimo=?,categoria=?,marca=?,unidad=?,proveedor=? WHERE codigo=?""", (*valores, codigo)).rowcount:
+            raise ValueError("El producto ya no existe.")
+
+
+def archivar_producto(codigo, archivar=True):
+    with conectar() as conn:
+        conn.execute("UPDATE productos SET activo=? WHERE codigo=?", (not archivar, codigo))
+
+
+def _movimiento(conn, codigo, cantidad, motivo, venta_id=None):
+    fila = conn.execute("SELECT stock_actual FROM productos WHERE codigo=?", (codigo,)).fetchone()
+    if not fila:
+        raise ValueError(f"No existe el producto {codigo}.")
+    anterior = fila["stock_actual"]
+    nuevo = anterior + cantidad
+    if nuevo < 0:
+        raise ValueError(f"Stock insuficiente para {codigo}. Disponible: {anterior}.")
+    conn.execute("UPDATE productos SET stock_actual=? WHERE codigo=?", (nuevo, codigo))
+    conn.execute("""INSERT INTO movimientos_stock(fecha_hora,codigo,cantidad,anterior,nuevo,motivo,venta_id)
+        VALUES(?,?,?,?,?,?,?)""", (ahora(), codigo, cantidad, anterior, nuevo, motivo, venta_id))
+    return nuevo
+
+
+def ajustar_stock(codigo, cantidad, motivo):
+    if motivo not in AJUSTES or type(cantidad) is not int or cantidad == 0:
+        raise ValueError("Elige un motivo e ingresa un ajuste entero distinto de cero.")
+    if (motivo == "Reposición" and cantidad < 0) or (motivo == "Rotura" and cantidad > 0):
+        raise ValueError("La reposición suma unidades y la rotura las descuenta.")
+    with conectar() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        return _movimiento(conn, _normalizar_codigo(codigo), cantidad, motivo)
+
+
+def calcular_ticket(subtotal, tipo, descuento, pago, recibido=None):
+    subtotal = dinero(subtotal)
+    valor = decimal_positivo(descuento)
+    if tipo not in ("%", "$") or (tipo == "%" and valor > 100):
+        raise ValueError("El descuento porcentual debe estar entre 0 y 100.")
+    rebaja = dinero(subtotal * valor / 100 if tipo == "%" else valor)
+    if rebaja > subtotal:
+        raise ValueError("El descuento supera el subtotal.")
+    total = subtotal - rebaja
+    abono = (total if recibido is None else dinero(recibido)) if pago == "Efectivo" else None
+    return {"subtotal": subtotal, "descuento": rebaja, "total": total, "recibido": abono,
+            "vuelto": max(Decimal(0), abono - total) if abono is not None else Decimal(0)}
+
+
+def registrar_ticket(carrito, pago, tipo="%", descuento=0, recibido=None, *, precios_esperados=None):
+    if not carrito or pago not in (*PAGOS, "Sin especificar"):
+        raise ValueError("Agrega productos y selecciona un medio de pago.")
+    cantidades = {}
+    for clave, cantidad in carrito.items():
+        if type(cantidad) is not int or not 0 < cantidad <= 1_000_000:
+            raise ValueError("La cantidad debe ser un entero positivo de hasta 1.000.000.")
+        codigo = _normalizar_codigo(clave)
+        cantidades[codigo] = cantidades.get(codigo, 0) + cantidad
+    with conectar() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        items = []
+        for codigo, cantidad in cantidades.items():
+            p = conn.execute("SELECT * FROM productos WHERE codigo=? AND activo=1", (codigo,)).fetchone()
+            if not p or p["stock_actual"] < cantidad:
+                raise ValueError(f"{codigo} tiene {p['stock_actual'] if p else 0} unidades disponibles.")
+            precio = dinero(p["precio_venta"])
+            if precios_esperados is not None and dinero(precios_esperados[codigo]) != precio:
+                raise ValueError(f"El precio de {codigo} cambió. Revisa el nuevo total antes de confirmar.")
+            items.append((codigo, p["producto"], cantidad, float(precio), p["costo_actual"], dinero(precio * cantidad)))
+        montos = calcular_ticket(sum(i[5] for i in items), tipo, descuento, pago, recibido)
+        if montos["recibido"] is not None and montos["recibido"] < montos["total"]:
+            raise ValueError("El efectivo recibido no alcanza para completar la venta.")
+        m = {k: float(v) if v is not None else None for k, v in montos.items()}
+        identificador = conn.execute("""INSERT INTO ventas(fecha_hora,codigo_producto,cantidad,precio_unitario,
+            total,medio_pago,descuento,recibido,vuelto) VALUES(?,?,?,?,?,?,?,?,?)""",
+            (ahora(), items[0][0], sum(cantidades.values()), items[0][3], m["total"], pago,
+             m["descuento"], m["recibido"], m["vuelto"])).lastrowid
+        for codigo, nombre, cantidad, precio, costo, total in items:
+            conn.execute("INSERT INTO venta_items VALUES(?,?,?,?,?,?,?)",
+                         (identificador, codigo, nombre, cantidad, precio, costo, float(total)))
+            _movimiento(conn, codigo, -cantidad, "Venta", identificador)
+    return {"id": identificador, **m}
+
+
+def _items_venta(conn, venta_id):
+    filas = conn.execute("SELECT * FROM venta_items WHERE venta_id=? ORDER BY rowid", (venta_id,)).fetchall()
+    if not filas:
+        filas = conn.execute("""SELECT v.codigo_producto AS codigo, COALESCE(p.producto, v.codigo_producto) producto,
+            v.cantidad, v.precio_unitario, v.total FROM ventas v LEFT JOIN productos p ON p.codigo=v.codigo_producto
+            WHERE v.id=?""", (venta_id,)).fetchall()
+    return [dict(r) for r in filas]
+
+
+def items_venta(venta_id):
+    with conectar() as conn:
+        return _items_venta(conn, venta_id)
+
+
+def buscar_ventas(desde, hasta, pago="Todos", consulta=""):
+    inicio, fin = date.fromisoformat(desde), date.fromisoformat(hasta)
+    if inicio > fin:
+        raise ValueError("La fecha inicial debe ser anterior o igual a la final.")
+    if consulta.strip() and not consulta.strip().isdigit():
+        raise ValueError("Busca el ticket por su número.")
+    with conectar() as conn:
+        return [dict(r) for r in conn.execute("""SELECT * FROM ventas WHERE
+            fecha_hora>=? AND fecha_hora<? AND (?='Todos' OR medio_pago=?)
+            AND (?='' OR CAST(id AS TEXT)=?) ORDER BY fecha_hora DESC, id DESC""",
+            (inicio.isoformat(), (fin + timedelta(days=1)).isoformat(), pago, pago,
+             consulta.strip(), consulta.strip()))]
+
+
+def anular_venta(venta_id):
+    with conectar() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if not conn.execute("UPDATE ventas SET anulada=1,anulada_en=? WHERE id=? AND anulada=0",
+                            (ahora(), venta_id)).rowcount:
+            raise ValueError("La venta no existe o ya fue anulada.")
+        for item in _items_venta(conn, venta_id):
+            _movimiento(conn, item["codigo"], item["cantidad"], "Anulación", venta_id)
+
+
+def dashboard():
+    hoy = date.today()
+    dias = [(hoy - timedelta(days=n)).isoformat() for n in range(6, -1, -1)]
+    mes = hoy.replace(day=1).isoformat()
+    fin = (hoy + timedelta(days=1)).isoformat()
+    with conectar() as conn:
+        por_dia = dict(conn.execute("""SELECT substr(fecha_hora,1,10), SUM(total) FROM ventas
+            WHERE fecha_hora>=? AND fecha_hora<? AND anulada=0 GROUP BY 1""", (dias[0], fin)).fetchall())
+        ventas_mes = conn.execute("SELECT COUNT(*) FROM ventas WHERE fecha_hora>=? AND fecha_hora<? AND anulada=0",
+                                  (mes, fin)).fetchone()[0]
+        ganancia = conn.execute("""SELECT COALESCE(SUM(v.total - c.costo),0) FROM ventas v
+            JOIN (SELECT venta_id, SUM(costo_unitario*cantidad) costo FROM venta_items GROUP BY venta_id) c
+              ON c.venta_id=v.id WHERE v.anulada=0 AND v.fecha_hora>=? AND v.fecha_hora<?""", (mes, fin)).fetchone()[0]
+        top = conn.execute("""WITH unidades AS (
+              SELECT i.codigo, i.cantidad FROM venta_items i JOIN ventas v ON v.id=i.venta_id
+              WHERE v.anulada=0 AND v.fecha_hora>=? AND v.fecha_hora<?
+              UNION ALL SELECT v.codigo_producto, v.cantidad FROM ventas v WHERE v.anulada=0
+              AND v.fecha_hora>=? AND v.fecha_hora<? AND NOT EXISTS
+                (SELECT 1 FROM venta_items i WHERE i.venta_id=v.id))
+            SELECT u.codigo, COALESCE(p.producto,u.codigo) producto, SUM(u.cantidad) cantidad
+            FROM unidades u LEFT JOIN productos p ON p.codigo=u.codigo GROUP BY u.codigo
+            ORDER BY cantidad DESC, u.codigo LIMIT 5""", (mes, fin, mes, fin)).fetchall()
+        criticos = conn.execute("""SELECT * FROM productos WHERE activo=1 AND stock_actual<=stock_minimo
+            ORDER BY stock_actual, producto""").fetchall()
+    return {"hoy": por_dia.get(dias[-1], 0), "ventas_mes": ventas_mes, "ganancia": ganancia,
+            "dias": [(d, por_dia.get(d, 0)) for d in dias], "top": [dict(r) for r in top],
+            "criticos": [dict(r) for r in criticos]}
+
+
+def configuracion():
+    with conectar() as conn:
+        return CONFIG_INICIAL | dict(conn.execute("SELECT clave,valor FROM configuracion").fetchall())
+
+
+def guardar_configuracion(datos):
+    with conectar() as conn:
+        conn.executemany("INSERT OR REPLACE INTO configuracion VALUES(?,?)",
+                         [(k, str(v)) for k, v in datos.items() if k in CONFIG_INICIAL])
+
+
+def perfiles():
+    with conectar() as conn:
+        return {r["nombre"]: json.loads(r["mapeo"]) for r in conn.execute(
+            "SELECT nombre, mapeo FROM proveedores ORDER BY nombre COLLATE NOCASE")}
+
+
+def guardar_perfil(nombre, mapeo):
+    nombre = nombre.strip()
+    if not nombre:
+        raise ValueError("Escribe el nombre del proveedor.")
+    with conectar() as conn:
+        conn.execute("INSERT OR REPLACE INTO proveedores VALUES(?,?)",
+                     (nombre, json.dumps(mapeo, ensure_ascii=False)))
+
+
+def crear_backup(motivo="manual"):
+    BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+    destino = BACKUP_DIR / f"inventario_{datetime.now():%Y%m%d_%H%M%S}_{motivo}_{uuid4().hex[:6]}.db"
+    provisional = destino.with_suffix(".tmp")
+    try:
+        with conectar() as origen, sqlite3.connect(provisional, factory=_Connection) as copia:
+            origen.backup(copia)
+        provisional.replace(destino)
+    finally:
+        provisional.unlink(missing_ok=True)
+    return destino
+
+
+def restaurar_backup(ruta):
+    ruta = Path(ruta).resolve(strict=True)
+    if ruta == DB_PATH.resolve():
+        raise ValueError("Selecciona una copia de seguridad.")
+    temporal = DB_PATH.with_name(f".restauracion_{uuid4().hex}.db")
+    try:
+        # Migra y valida una copia de trabajo antes de reemplazar datos en uso.
+        with sqlite3.connect(ruta.as_uri() + "?mode=ro", uri=True, factory=_Connection) as copia:
+            if copia.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+                raise ValueError("La copia está dañada.")
+            for tabla, requeridos in {
+                "productos": {"codigo", "producto", "stock_actual", "stock_minimo", "costo_actual", "precio_venta"},
+                "ventas": {"id", "fecha_hora", "codigo_producto", "cantidad", "precio_unitario", "total"},
+            }.items():
+                if not requeridos.issubset({r[1] for r in copia.execute(f"PRAGMA table_info({tabla})")}):
+                    raise ValueError("El archivo no es una base compatible de Gestor Pro.")
+            with sqlite3.connect(temporal, factory=_Connection) as intermedia:
+                copia.backup(intermedia)
+        inicializar_db(temporal)
+        with sqlite3.connect(temporal, factory=_Connection) as copia:
+            if copia.execute("PRAGMA foreign_key_check").fetchone():
+                raise ValueError("La copia contiene referencias de inventario inválidas.")
+            seguridad = crear_backup("antes_de_restaurar")
+            with conectar() as activa:
+                copia.backup(activa)
+        return seguridad
+    finally:
+        temporal.unlink(missing_ok=True)
+
+
+def _imagen_precio(fila):
+    if fila is None:
+        return None
+    datos = dict(fila)
+    return {campo: datos.get(campo, 1 if campo == "activo" else "") for campo in (*CAMPOS_PRECIO, "activo")}
+
+
+def aplicar_precios(filas, proveedor, archivo):
+    if not filas:
+        raise ValueError("Incluye al menos una fila para aplicar.")
+    with conectar() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        cambios = []
+        for fila in filas:
+            codigo = fila["Codigo"]
+            actual = conn.execute("SELECT * FROM productos WHERE codigo=?", (codigo,)).fetchone()
+            anterior = _imagen_precio(actual)
+            if anterior != fila["_anterior"]:
+                raise ValueError(f"{codigo} cambió después del análisis. Analiza la lista nuevamente.")
+            nuevo = {
+                "producto": fila["Producto"], "costo_actual": fila["Costo nuevo"], "precio_venta": fila["Precio de venta"],
+                "categoria": fila["Categoría"], "marca": fila["Marca"], "unidad": fila["Unidad"],
+                "proveedor": proveedor or (anterior["proveedor"] if anterior else ""),
+                "activo": anterior["activo"] if anterior else 1,
+            }
+            cambios.append({"codigo": codigo, "anterior": anterior, "nuevo": nuevo})
+        respaldo = crear_backup("precios")
+        for cambio in cambios:
+            n = cambio["nuevo"]
+            conn.execute("""INSERT INTO productos(codigo,producto,costo_actual,precio_venta,categoria,marca,unidad,
+                proveedor,activo,stock_actual,stock_minimo) VALUES(?,?,?,?,?,?,?,?,?,0,5) ON CONFLICT(codigo) DO UPDATE SET
+                producto=excluded.producto,costo_actual=excluded.costo_actual,precio_venta=excluded.precio_venta,
+                categoria=excluded.categoria,marca=excluded.marca,unidad=excluded.unidad,proveedor=excluded.proveedor""",
+                (cambio["codigo"], *(n[c] for c in (*CAMPOS_PRECIO, "activo"))))
+        return conn.execute("""INSERT INTO historial_actualizaciones(fecha_hora,proveedor,archivo,cambios,respaldo)
+            VALUES(?,?,?,?,?)""", (ahora(), proveedor, archivo, json.dumps(cambios, ensure_ascii=False), str(respaldo))).lastrowid
+
+
+def deshacer_actualizacion():
+    with conectar() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        lote = conn.execute("""SELECT * FROM historial_actualizaciones WHERE deshecho_en IS NULL
+            ORDER BY id DESC LIMIT 1""").fetchone()
+        if not lote:
+            raise ValueError("No hay ninguna actualización por deshacer.")
+        cambios = json.loads(lote["cambios"])
+        for cambio in cambios:
+            codigo = cambio["codigo"]
+            anterior = cambio["anterior"]
+            actual = conn.execute("SELECT * FROM productos WHERE codigo=?", (codigo,)).fetchone()
+            if _imagen_precio(actual) != cambio["nuevo"]:
+                raise ValueError(f"{codigo} fue editado después del lote. No se modificó el inventario.")
+            if anterior:
+                conn.execute("""UPDATE productos SET producto=?,costo_actual=?,precio_venta=?,categoria=?,
+                    marca=?,unidad=?,proveedor=? WHERE codigo=?""", (*(anterior[c] for c in CAMPOS_PRECIO), codigo))
+            elif actual["stock_actual"] or any(conn.execute(sql, (codigo,)).fetchone() for sql in (
+                "SELECT 1 FROM movimientos_stock WHERE codigo=?", "SELECT 1 FROM venta_items WHERE codigo=?",
+                "SELECT 1 FROM ventas WHERE codigo_producto=?",
+            )):
+                conn.execute("UPDATE productos SET activo=0 WHERE codigo=?", (codigo,))
+            else:
+                conn.execute("DELETE FROM productos WHERE codigo=?", (codigo,))
+        conn.execute("UPDATE historial_actualizaciones SET deshecho_en=? WHERE id=?", (ahora(), lote["id"]))
+        return lote["id"]

@@ -11,7 +11,7 @@ import urllib.request
 
 from version import VERSION
 
-REPO = "MrHoliz/Proyecto-App"
+REPO = "TOMICC0/APPGESTION"
 API = f"https://api.github.com/repos/{REPO}/releases/latest"
 ASSET = "Proyecto-App.exe"
 USER_AGENT = "Proyecto-App-Updater"
