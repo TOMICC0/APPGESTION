@@ -1,0 +1,131 @@
+/* Base común para la ventana, controles y paleta de comandos.
+   El proveedor de tema define el acento en el elemento raíz en tiempo real. */
+:root {
+  color-scheme: dark;
+  --canvas: #0b0f17;
+  --sidebar: #0e1420;
+  --panel: #111827;
+  --surface: #161f2f;
+  --surface-raised: #1c2637;
+  --surface-hover: #202b3e;
+  --input: #0d1421;
+  --popup: #192234;
+  --dialog: #121a2a;
+  --border: #253044;
+  --control-border: #2c384c;
+  --hover-border: #40506a;
+  --line: #202a3a;
+  --text: #e9eef7;
+  --heading: #f8fafc;
+  --field-text: #dce4f1;
+  --secondary: #a9b6ca;
+  --muted: #96a5bc;
+  --scrollbar: #43536d;
+  --error: #fb8a9b;
+  --accent: #6366f1;
+  --accent-hover: #5355db;
+  --accent-foreground: white;
+  --accent-text: #b5b9ff;
+  --accent-soft: #6366f126;
+  --accent-border: #8588f5;
+  --link: var(--accent-text);
+  --bg: var(--canvas);
+  --mute: var(--muted);
+  --color-indigo-300: var(--accent-text);
+}
+
+:root[data-theme=light] {
+  color-scheme: light;
+  --canvas: #f5f7fc;
+  --sidebar: white;
+  --panel: white;
+  --surface: #f1f4fa;
+  --surface-raised: #e8eef7;
+  --surface-hover: #e8eef7;
+  --input: #fafbfe;
+  --dialog: white;
+  --popup: white;
+  --border: #d8e0ec;
+  --control-border: #d2dbea;
+  --hover-border: #a9b6cc;
+  --line: #e2e8f2;
+  --text: #172238;
+  --heading: #101b32;
+  --field-text: #23344f;
+  --secondary: #485a75;
+  --muted: #586980;
+  --scrollbar: #afbdd2;
+  --error: #b42247;
+  --accent-text: #4848bd;
+  --accent-soft: #6366f117;
+  --accent-border: #5555dc;
+}
+
+/* Modo de mostrador. En Caja se conserva la altura medida del catálogo virtual. */
+@media screen {
+  [data-density=compacta] .app { --gutter: clamp(12px, 1.55vw, 26px); }
+  [data-density=compacta] .topbar { height: 42px; }
+  [data-density=compacta] .sidebar { padding-top: 14px; }
+  [data-density=compacta] .cmd-trigger { margin-block: 16px; min-height: 32px; }
+  [data-density=compacta] .sidebar nav button { min-height: 35px; margin-bottom: 2px; }
+  [data-density=compacta] :is(.connection, .store) { padding-block: 10px; }
+  [data-density=compacta] :is(.workspace, .inventory) { padding-block: 12px; gap: 10px; }
+  [data-density=compacta] .page-head p { margin-top: 2px; }
+  [data-density=compacta] .page-head h1 { font-size: 23px; }
+  [data-density=compacta] :is(.stats, .history-stats, .home-details) { gap: 9px; }
+  [data-density=compacta] .stat { padding: 8px 12px; }
+  [data-density=compacta] .stat-icon { width: 30px; height: 30px; }
+  [data-density=compacta] .stat-icon svg { width: 17px; }
+  [data-density=compacta] .stat-info strong { font-size: 21px; margin-top: 2px; }
+  [data-density=compacta] .panel-title { padding: 10px 14px 0; }
+  [data-density=compacta] .home .stat strong { margin-block: 0; }
+  [data-density=compacta] .home-details { min-height: 202px; }
+  [data-density=compacta] .ranking ol { margin-block: 4px 8px; }
+  [data-density=compacta] .ranking li { min-height: 27px; padding-block: 4px; }
+  [data-density=compacta] .critical .panel-title { padding-bottom: 8px; }
+  [data-density=compacta] .critical :is(th, td) { padding-block: 5px; }
+
+  [data-density=compacta] :is(.toolbar, .history-filters, .price-toolbar) { padding: 8px 12px; gap: 7px; }
+  [data-density=compacta] .field { gap: 3px; }
+  [data-density=compacta] :is(.search, .input-control, .select-wrap:not(.compact), .price-tax > span) {
+    height: 32px;
+    padding-inline: 9px;
+  }
+  [data-density=compacta] .btn:not(.square, .pos-confirm) { min-height: 32px; height: auto; padding-inline: 10px; }
+  [data-density=compacta] :is(.toolbar, .history-filters) .square { width: 32px; height: 32px; }
+  [data-density=compacta] .pagination { height: 41px; padding-inline: 12px; }
+  [data-density=compacta] :is(.inventory, .history-table, .history-items, .price-preview) th { height: 32px; }
+  [data-density=compacta] :is(.inventory, .price-preview) td { height: 46px; }
+  [data-density=compacta] .inventory .item-icon { width: 28px; height: 28px; }
+  [data-density=compacta] .inventory .product-entry { gap: 7px; }
+  [data-density=compacta] .inventory .code { margin-top: 0; }
+  [data-density=compacta] .inventory .product-name { -webkit-line-clamp: 1; }
+  [data-density=compacta] .status { padding-block: 2px; }
+  [data-density=compacta] :is(.history-table, .history-items) td { height: 40px; }
+  [data-density=compacta] .history-items td { padding-block: 5px; }
+  [data-density=compacta] .history-list { min-height: 215px; }
+  [data-density=compacta] .prices { --price-gap: 9px; }
+  [data-density=compacta] .price-settings { padding-inline: 12px; }
+  [data-density=compacta] .price-footer { min-height: 32px; }
+  [data-density=compacta] :is(.price-empty, .price-preview) { min-height: 174px; }
+  [data-density=compacta] .price-file { padding: 4px 9px; gap: 8px; }
+
+  [data-density=compacta] .pos { --pos-pad: 11px; --pos-gap: 9px; }
+  [data-density=compacta] .pos-layout { min-height: 396px; }
+  [data-density=compacta] :is(.pos-ticket-head, .pos-day, .pos-catalog-head, .pos-payment) { padding-block: 8px; }
+  [data-density=compacta] .pos-search.search { margin-top: 7px; }
+  [data-density=compacta] .pos-labels { height: 29px; }
+  [data-density=compacta] .pos-line { min-height: 45px; }
+  [data-density=compacta] .pos-payment-fields { gap: 6px 9px; }
+  [data-density=compacta] .pos-discount.input-control { padding-right: 3px; }
+  [data-density=compacta] .pos-bill { margin-top: 8px; padding-top: 6px; }
+  [data-density=compacta] .pos-total { margin: 2px 0 7px; }
+  [data-density=compacta] .pos-total strong { font-size: 24px; }
+  [data-density=compacta] .pos .btn.pos-confirm { height: 35px; }
+
+  [data-density=compacta] :is(.form-head, .form-footer) { padding: 11px 16px; }
+  [data-density=compacta] :is(.form-body, .history-receipt) { gap: 11px; padding: 14px 16px; }
+  [data-density=compacta] .form-grid { gap: 10px 12px; }
+  [data-density=compacta] .commands button { padding-block: 8px; }
+  [data-density=compacta] .command-input { padding-block: 10px; }
+}

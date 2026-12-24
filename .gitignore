@@ -1,4 +1,7 @@
 .venv/
+.venv-v4/
+node_modules/
+frontend/.vite/
 __pycache__/
 *.py[cod]
 inventario.db

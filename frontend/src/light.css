@@ -1,0 +1,19 @@
+:root[data-theme=light] {
+  --color-slate-300: #40516b;
+  --color-slate-400: var(--muted);
+  --color-slate-500: #54647c;
+  --color-emerald-300: #087457;
+  --color-emerald-400: #067453;
+  --color-amber-400: #9a5301;
+}
+
+[data-theme=light] .disponible { --tone: #006d4b; }
+[data-theme=light] .bajo { --tone: #8f4e03; }
+[data-theme=light] .agotado { --tone: #b42247; }
+[data-theme=light] .archivado { --tone: #55647a; }
+[data-theme=light] .connection .online { color: #087457; }
+[data-theme=light] .connection .offline { color: var(--error); }
+[data-theme=light] .pos-line .icon-button:enabled:hover { color: var(--error); }
+[data-theme=light] .popup { box-shadow: 0 8px 30px #162d5524; }
+[data-theme=light] dialog::backdrop { background: #10223f60; }
+[data-theme=light] dialog { box-shadow: 0 22px 80px #162d553d; }

@@ -1,0 +1,40 @@
+body {font-variant-numeric: tabular-nums}
+:where(.sidebar) nav button {position:relative;isolation:isolate}
+:where(.sidebar) nav button[aria-current] { background: transparent; }
+.active-nav {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--accent-soft);
+  border: 1px solid color-mix(in srgb, var(--accent-border) 33%, transparent);
+  border-radius: 9px;
+}
+.skeleton {width:100%;min-height:115px;flex:1;background:linear-gradient(105deg,var(--panel) 35%,var(--border) 50%,var(--panel) 65%);background-size:250% 100%;animation:pulse-loading 1.3s infinite;border-radius:14px}
+@keyframes pulse-loading {from{background-position:100%}to{background-position:0}}
+.home .ranking li {position:relative;padding-block:6px}
+.ranking li i {position:absolute;bottom:0;height:2px;background:color-mix(in srgb, var(--accent-text) 64%, transparent);border-radius:4px}
+.ranking li strong {white-space:nowrap;font-size:12px;font-weight:550}
+.home .critical :is(td,th):last-child {width:104px}
+.home .critical :is(td,th):first-child {width:29%}
+.chart-tip {font-size:11px}
+.v5-chips {display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+.v5-chips button {background:var(--surface);color:var(--mute);padding:5px 11px;border:1px solid var(--border);border-radius:99px;font-size:12px}
+.v5-chips button:hover,.v5-chips button[aria-pressed=true] {background:var(--accent-soft);border-color:var(--accent-border);color:var(--accent-text)}
+.v5-chips.discount {gap:3px;flex-wrap:nowrap}
+.discount button {padding:1px 6px;font-size:11px}
+.history-view {animation:enter .16s ease-out}
+.prices.dragging {outline:2px dashed var(--link);outline-offset:-10px;background:var(--accent-soft)}
+.prices .price-empty {border-style:dashed}
+.price-toolbar .search {flex:1;min-width:100px;max-width:320px}
+.pos .pos-scroll {min-height:0}
+.commands button {text-align:left}
+@media(max-width:1150px){
+  .price-toolbar .v5-chips button {padding:4px 6px;font-size:11px}
+  .discount button {padding:1px 4px}
+  .home .critical :is(td,th):last-child {width:84px}
+}
+.history-warning {animation:enter .16s ease-out}
+.home .ranking li {min-height:30px}
+.home .ranking ol {overflow:auto;min-height:0}
+@media(max-height:740px){.home-details{min-height:214px}}
+@media(min-width:1500px){.ranking li {min-height:40px}}

@@ -1,0 +1,22 @@
+.settings-tabs { gap: clamp(12px, 1.6vw, 28px); flex-wrap: wrap; row-gap: 8px; }
+.settings-tabs button { white-space: nowrap; }
+.preferences .data-tools { display: grid; grid-template-columns: .94fr 1.06fr; gap: var(--layout-gap); align-items: start; width: 100%; max-width: 1340px; margin-inline: auto; }
+.preferences .danger-zone { border-color: color-mix(in srgb, var(--error) 38%, var(--border)); }
+.preferences .danger-zone header .icon-tile { background: color-mix(in srgb, var(--error) 11%, transparent); color: var(--error); }
+.danger-zone h3 { font-weight: 650; margin-bottom: 5px; }
+.data-tools p, .reset-modal p { color: var(--secondary); line-height: 1.62; }
+.reset-modal b { color: var(--text); }
+.backup-hint { display: flex; align-items: center; gap: 10px; padding: 12px; border-radius: 9px; background: var(--surface); color: var(--text); font-size: 12px; }
+.backup-hint svg { color: var(--accent-text); }
+.backups ul { max-height: 37vh; overflow: auto; }
+.backups li { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 11px 5px 11px 0; border-top: 1px solid var(--line); }
+.backups li strong, .backups li small { display: block; }
+.backups li strong { font-size: 12.5px; font-weight: 570; }
+.latest-tag { padding: 3px 9px; border-radius: 99px; color: var(--accent-text); background: var(--accent-soft); font-size: 11px; }
+@media (max-width: 1160px) {
+  .settings-tabs button { font-size: 12px; gap: 5px; }
+  .settings-tabs { gap: 12px; }
+}
+@media (max-width: 1040px) {
+  .settings-tabs button svg { display: none; }
+}

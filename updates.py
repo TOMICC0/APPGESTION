@@ -25,18 +25,18 @@ def _version_tuple(value: str) -> tuple[int, ...]:
     return tuple(int(part) for part in value.removeprefix("v").split("."))
 
 
-def check_for_update() -> dict | None:
+def check_for_update(instalada: str = VERSION, archivo: str = ASSET) -> dict | None:
     import json
     with _request(API) as response:
         release = json.load(response)
     version = release["tag_name"].removeprefix("v")
-    if _version_tuple(version) <= _version_tuple(VERSION):
+    if _version_tuple(version) <= _version_tuple(instalada):
         return None
     assets = {asset["name"]: asset for asset in release.get("assets", [])}
-    if ASSET not in assets or ASSET + ".sha256" not in assets:
+    if archivo not in assets or archivo + ".sha256" not in assets:
         return None
-    return {"version": version, "exe_url": assets[ASSET]["browser_download_url"],
-            "hash_url": assets[ASSET + ".sha256"]["browser_download_url"]}
+    return {"version": version, "exe_url": assets[archivo]["browser_download_url"],
+            "hash_url": assets[archivo + ".sha256"]["browser_download_url"]}
 
 
 def _download(url: str, destination: Path) -> None:
