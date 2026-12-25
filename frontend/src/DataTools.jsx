@@ -48,7 +48,7 @@ export default function DataTools({ active, disabled, busy, run, restore, notify
       <header><span className="icon-tile"><TriangleAlert size={18} /></span><h2>Zona de peligro</h2></header>
       <div>
         <h3>Vaciar inventario completo</h3>
-        <p>Elimina productos activos y archivados, ventas, movimientos de stock e historial de precios. La numeración de tickets vuelve a empezar en 1.</p>
+        <p>Elimina productos activos y archivados, ventas, movimientos de stock e historial de precios. También se borran los presupuestos, turnos y cuentas corrientes. Se conservan las fichas de clientes sin saldo. Los tickets vuelven a empezar en 1.</p>
       </div>
       <p>Se conservan los operadores, los perfiles de proveedores, la marca y el diseño de los tickets.</p>
       <div className="backup-hint"><DatabaseBackup size={18} />Antes de borrar se crea y verifica una copia automática del comercio.</div>
@@ -89,6 +89,7 @@ export default function DataTools({ active, disabled, busy, run, restore, notify
           <p>Se reemplazarán los datos actuales por los del {intent.file.fecha}. Se guardará una copia antes de restaurar.</p>
         </> : <>
           <p>Se borrarán <b>{intent.productos} productos</b>, <b>{intent.ventas} tickets</b>, {intent.movimientos_stock} movimientos de stock y {intent.historial_actualizaciones} actualizaciones de precios.</p>
+          <p>Incluye {intent.presupuestos} presupuestos, {intent.sesiones_caja} turnos y {intent.movimientos_cliente} movimientos de clientes. Los saldos quedarán en cero.</p>
           {finalStep ? <label className="field">Escribí BORRAR para confirmar
             <div className="input-control"><input autoFocus autoComplete="off" name="confirmacion" value={word} disabled={disabled}
               onChange={e => setWord(e.target.value)} /></div>

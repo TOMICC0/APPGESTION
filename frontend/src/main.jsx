@@ -25,18 +25,24 @@ import './surfaces.css'
 import './appearance.css'
 import { OperatorSwitch } from './Operators'
 
+import { UsersRound, Wallet, FileInput, Download } from 'lucide-react'
+import Customers from './Customers'
+import Shift from './Shift'
+import './commercial.css'
+
 const sections = [
   ['Inicio', LayoutDashboard],
   ['Actualizar Precios', Tags],
   ['Inventario', Boxes],
   ['Caja Rápida', ShoppingCart],
   ['Historial', History],
+  ['Clientes', UsersRound],
   ['Configuración', Settings2],
 ]
 const transition = {initial:{opacity:0,y:5},animate:{opacity:1,y:0},transition:{duration:.16}}
 const empty = { productos: [], resumen: null, cantidad: 0, pagina: 1, paginas: 1 }
 
-const allowed = (session, name) => !!session?.activo && (session.admin || ['Inventario', 'Caja Rápida', 'Historial'].includes(name))
+const allowed = (session, name) => !!session?.activo && (session.admin || ['Inventario', 'Caja Rápida', 'Historial', 'Clientes'].includes(name))
 
 function Sidebar({ active, navigate, command, summary, error, compact, session }) {
   const { design, brand } = useTheme()
@@ -80,7 +86,7 @@ function Sidebar({ active, navigate, command, summary, error, compact, session }
   </aside>
 }
 
-function Commands({ session, close, navigate, create, focusSearch, lowStock, refresh, notify, edit, sell }) {
+function Commands({ importList, exportOrder, openShift, debts, session, close, navigate, create, focusSearch, lowStock, refresh, notify, edit, sell }) {
   const [query, setQuery] = useState('')
   const [selected, setSelected] = useState(0)
   const term = useDeferredValue(query.trim().toLowerCase())
@@ -102,9 +108,10 @@ function Commands({ session, close, navigate, create, focusSearch, lowStock, ref
   const actions = [
     ['Buscar productos', Search, focusSearch], ['Nuevo producto', Plus, create],
     ['Ver stock bajo', TriangleAlert, lowStock],
-    ['Backup manual', Database, backup], ['Actualizar datos', RefreshCw, ()=>{close();refresh()}],
-    ...sections.filter(([name]) => allowed(session, name)).map(([name, icon]) => [name, icon, () => navigate(name)]),
-  ].filter(([name]) => (session.admin || !['Nuevo producto', 'Backup manual'].includes(name)) && name.toLowerCase().includes(term)).concat(matches.flatMap(p=>[
+    ['Cierre / Arqueo de caja',Wallet,openShift], ['Ver clientes con saldo pendiente',UsersRound,debts],
+    ...(session.admin ? [['Importar lista con stock',FileInput,importList],['Exportar pedido de reposición',Download,()=>{close();exportOrder()}],['Crear backup ahora',Database,backup]]:[]), ['Actualizar datos', RefreshCw, ()=>{close();refresh()}],
+    ...sections.filter(([name]) => allowed(session, name)).map(([name, icon]) => [name==='Caja Rápida'?'Ir a Caja Rápida':name, icon, () => navigate(name)]),
+  ].filter(([name]) => (session.admin || !['Nuevo producto'].includes(name)) && name.toLowerCase().includes(term)).concat(matches.flatMap(p=>[
     ...(session.admin ? [[p.codigo+' · '+p.producto+' · Editar', Boxes, ()=>edit(p)]] : []),
     ...(p.stock_actual ? [[p.codigo+' · '+p.producto+' · Agregar a caja',ShoppingCart,()=>sell(p)]] : [])
   ]))
@@ -140,6 +147,8 @@ function Commands({ session, close, navigate, create, focusSearch, lowStock, ref
 
 function App() {
   const [active, setActive] = useState('Inicio')
+  const [importMode,setImportMode] = useState('mantener')
+  const [debts,setDebts] = useState(false)
   const [compact, setCompact] = useState(false)
   const [filters, setFilters] = useState(inicial)
   const deferredFilters = useDeferredValue(filters)
@@ -224,7 +233,8 @@ function App() {
       if (!session?.activo) return
       if (/^F[1-6]$/.test(e.key) && !document.querySelector('dialog[open]')) {
         e.preventDefault()
-        navigate(sections[Number(e.key.slice(1))-1][0])
+        if(active==='Caja Rápida' && ['F2','F4'].includes(e.key)) return
+        navigate(e.key==='F6'?'Configuración':sections[Number(e.key.slice(1))-1][0])
         return
       }
       if (!(e.ctrlKey || e.metaKey)) return
@@ -248,9 +258,13 @@ function App() {
     return () => window.removeEventListener('keydown', keydown)
   }, [dialog, active, session])
 
-  function navigate(name) {
+  const openShift = () => setDialog({action:'shift'})
+  const importList = () => navigate('Actualizar Precios',true)
+  function navigate(name, quick=false) {
     if (!allowed(session, name)) return
     setDialog(null)
+    if (name==='Actualizar Precios') setImportMode(quick ? (data.resumen?.total>5?'sumar':'reemplazar') : 'mantener')
+    setDebts(quick && name==='Clientes')
     setActive(name)
     if (name === active) reload()
   }
@@ -356,11 +370,12 @@ function App() {
         {session.admin && active === 'Inicio' && <motion.div className="view" key="home" {...transition}><Home {...shared} replenish={p=>open('adjust',p)} navigate={navigate} alertas={alertas} /></motion.div>}
         </AnimatePresence>
         {session.admin && <motion.div key={'prices-' + session.activo.id} className="view" {...transition} animate={active === 'Actualizar Precios' ? transition.animate : transition.initial} hidden={active !== 'Actualizar Precios'}>
-          <Prices {...shared} active={active === 'Actualizar Precios'} />
+          <Prices importMode={importMode} {...shared} active={active === 'Actualizar Precios'} />
         </motion.div>}
-        {active === 'Inventario' && <motion.div className="view" {...transition}><Inventory {...{ session, filters, data, loading, error, open, update, search, exportOrder, exporting }} reload={reload} /></motion.div>}
+        {active === 'Clientes' && <Customers key={session.activo.id+':'+debts} initialDebt={debts} {...shared}/>}
+        {active === 'Inventario' && <motion.div className="view" {...transition}><Inventory key={session.activo.id} {...{ importList, undo, notify, refresh, session, filters, data, loading, error, open, update, search, exportOrder, exporting }} reload={reload} /></motion.div>}
         <motion.div className="view" {...transition} animate={active === 'Caja Rápida' ? transition.animate : transition.initial} hidden={active !== 'Caja Rápida'}>
-          <Checkout key={session.activo.id} {...shared} pending={pending} consume={setPending} active={active === 'Caja Rápida'} search={posSearch} />
+          <Checkout openShift={openShift} key={session.activo.id} {...shared} pending={pending} consume={setPending} active={active === 'Caja Rápida'} search={posSearch} />
         </motion.div>
         <HistoryView key={'history-' + session.activo.id} {...shared} undo={undo}
           redo={ticket => { setPending(ticket); navigate('Caja Rápida') }} active={active === 'Historial'} search={ticketSearch} />
@@ -369,12 +384,13 @@ function App() {
         </motion.div>}
       </>}</Updates>}
     </main>
-    {dialog?.action === 'commands' ? <Commands session={session} close={() => setDialog(null)} navigate={navigate}
+    {dialog?.action === 'shift' ? <Shift close={()=>setDialog(null)} {...shared}/> :
+      dialog?.action === 'commands' ? <Commands {...{openShift,exportOrder,importList}} debts={()=>navigate('Clientes',true)} session={session} close={() => setDialog(null)} navigate={navigate}
       edit={p=>open('edit',p)} sell={p=>{setPending(p.codigo);navigate('Caja Rápida')}} refresh={reload} notify={notify}
       focusSearch={() => { navigate('Inventario'); requestAnimationFrame(() => search.current?.focus()) }}
       lowStock={() => alertas()}
       create={() => { navigate('Inventario'); open('new') }} /> :
-      dialog && <ProductForms optimistic={optimistic} {...dialog} close={() => setDialog(null)} saved={saved}
+      dialog && <ProductForms margin={info.margen} again={text=>{notify(text);refresh()}} optimistic={optimistic} {...dialog} close={() => setDialog(null)} saved={saved}
         categories={data.resumen?.categorias ?? []} reasons={info.motivos} />}
   </div></MotionConfig></ThemeProvider>
 }

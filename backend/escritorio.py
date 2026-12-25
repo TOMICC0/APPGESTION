@@ -21,11 +21,20 @@ class EscritorioAPI(AccionesMixin, InventarioAPI):
                 SELECT substr(fecha_hora,1,10), COUNT(*) FROM ventas
                 WHERE anulada=0 AND fecha_hora>=? AND fecha_hora<? GROUP BY 1
             """, (datos["dias"][0][0], fin)))
+            datos["ganancias"] = dict(conn.execute("""
+                SELECT substr(v.fecha_hora,1,10), SUM(v.total-c.costo) FROM ventas v JOIN (
+                    SELECT venta_id,SUM(costo_unitario*cantidad) costo FROM venta_items GROUP BY venta_id
+                ) c ON c.venta_id=v.id WHERE v.anulada=0 AND v.fecha_hora>=? AND v.fecha_hora<? GROUP BY 1
+            """, (datos["dias"][0][0], fin)))
+            datos["capital"], datos["potencial"] = conn.execute("""
+                SELECT COALESCE(SUM(stock_actual*costo_actual),0),
+                       COALESCE(SUM(stock_actual*(precio_venta-costo_actual)),0)
+                FROM productos WHERE activo=1""").fetchone()
             # Prorratear los descuentos sobre cada subtotal, incluidos tickets antiguos.
             ingresos = dict(conn.execute("""
                 SELECT COALESCE(i.codigo,v.codigo_producto), SUM(
                     CASE WHEN i.codigo IS NULL THEN v.total
-                    WHEN v.total=0 THEN 0 ELSE i.total*v.total/(v.total+v.descuento) END)
+                    WHEN v.total=0 THEN 0 ELSE i.total*v.total/NULLIF(v.total+v.descuento-v.ajuste_pago,0) END)
                 FROM ventas v LEFT JOIN venta_items i ON v.id=i.venta_id
                 WHERE v.anulada=0 AND v.fecha_hora>=? AND v.fecha_hora<? GROUP BY 1
             """, (hoy.replace(day=1).isoformat(), fin)))

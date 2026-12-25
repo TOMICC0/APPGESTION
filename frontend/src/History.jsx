@@ -8,6 +8,7 @@ import { CloseButton, Dropdown, Modal } from './Controls'
 import { ReceiptActions } from './Receipts'
 import './history.css'
 
+import Budgets from './Budgets'
 const salesColumns = [
   ['id', 'Ticket'], ['fecha_hora', 'Fecha y hora'], ['medio_pago', 'Medio de pago'],
   ['operador_nombre', 'Operador'],
@@ -105,6 +106,7 @@ function Ticket({ sale, close, canceled, redo, undo }) {
         <span>Operador<strong>{sale.operador_nombre || 'General'}</strong></span>
         <span>Unidades<strong>{sale.cantidad}</strong></span>
       </div>
+      {sale.cliente_nombre && <p>Cliente · {sale.cliente_nombre}</p>}
       {sale.anulada_en && <p className="secondary-text">Anulación registrada el {dateTime(sale.anulada_en)}</p>}
       {rows ? <>
         <div className="history-items">
@@ -121,8 +123,10 @@ function Ticket({ sale, close, canceled, redo, undo }) {
           </table>
         </div>
         <dl className="history-totals">
-          <div><dt>Subtotal</dt><dd>{moneda(sale.total + sale.descuento)}</dd></div>
+          <div><dt>Subtotal</dt><dd>{moneda(sale.total + sale.descuento - sale.ajuste_pago)}</dd></div>
           <div><dt>Descuento</dt><dd>{sale.descuento > 0 && '− '}{moneda(sale.descuento)}</dd></div>
+          {!!sale.ajuste_pago && <div><dt>Ajuste por medio de pago</dt><dd>{moneda(sale.ajuste_pago)}</dd></div>}
+          {sale.medio_pago==='Pago mixto' && Object.entries(JSON.parse(sale.pagos)).map(([m,n])=><div key={m}><dt>{m}</dt><dd>{moneda(n)}</dd></div>)}
           <div className="history-sum"><dt>{sale.anulada ? 'Total anulado' : 'Total'}</dt><dd>{moneda(sale.total)}</dd></div>
           {sale.recibido != null && <>
             <div><dt>Recibido</dt><dd>{moneda(sale.recibido)}</dd></div>
@@ -199,6 +203,7 @@ export default function HistoryView({ info, active, revision, onChange, notify, 
     desde: info?.hoy?.slice(0, 8) + '01', hasta: info?.hoy, pago: 'Todos', consulta: '', operador_id: 'Todos',
     orden: 'fecha_hora', descendente: true, pagina: 1, limite: 25,
   }), [info?.hoy])
+  const [budgets,setBudgets] = useState(false)
   const [changes, setChanges] = useState({})
   const filters = useMemo(() => ({ ...defaults, ...changes }), [defaults, changes])
   const deferredFilters = useDeferredValue(filters)
@@ -210,7 +215,7 @@ export default function HistoryView({ info, active, revision, onChange, notify, 
   const [exporting, setExporting] = useState(false)
 
   useEffect(() => {
-    if (!active || !defaults.hasta) return
+    if (!active || budgets || !defaults.hasta) return
     let stale = false
     setLoading(true)
     const timer = setTimeout(async () => {
@@ -230,7 +235,7 @@ export default function HistoryView({ info, active, revision, onChange, notify, 
       }
     }, deferredFilters.consulta ? 120 : 0)
     return () => { stale = true; clearTimeout(timer) }
-  }, [active, revision, deferredFilters, defaults.hasta])
+  }, [active, revision, deferredFilters, defaults.hasta, budgets])
 
   if (!active || !defaults.hasta) return null
 
@@ -266,11 +271,14 @@ export default function HistoryView({ info, active, revision, onChange, notify, 
   return <section className="workspace history-view">
     <header className="page-head">
       <div><h1>Historial de ventas</h1><p>Consultá los tickets y la facturación de cada operador.</p></div>
-      {session.admin && <button className="btn primary history-export" disabled={loading || exporting || !cantidad}
+      <div className="quick-views ml-auto"><button aria-pressed={!budgets} onClick={()=>setBudgets(false)}>Ventas</button>
+        <button aria-pressed={budgets} onClick={()=>setBudgets(true)}>Presupuestos</button></div>
+      {!budgets && session.admin && <button className="btn primary history-export" disabled={loading || exporting || !cantidad}
         onClick={exportReport} title="Guardar el cierre de caja en Excel con todos los tickets filtrados">
         {exporting ? <LoaderCircle className="animate-spin" size={16} /> : <Download size={16} />}Exportar cierre de caja
       </button>}
     </header>
+    {budgets ? <Budgets {...{redo,notify,revision}}/> : <>
     <div className="history-stats">
       {stats.map(([key, label, Icon, tone]) => <div className={'stat ' + tone} key={key}>
         <span className="stat-info"><span>{label}</span>
@@ -306,7 +314,7 @@ export default function HistoryView({ info, active, revision, onChange, notify, 
       <footer className="form-footer flex justify-between gap-2"><span>Total facturado</span><strong>{moneda(resumen?.facturado || 0)}</strong></footer>
     </Modal>}
     <div className="panel history-list">
-      <Filters filters={filters} payments={info.pagos}
+      <Filters filters={filters} payments={[...info.pagos,'Pago mixto','Cuenta corriente']}
         operators={session?.operadores || []}
         search={search} update={update} reset={reset} />
       <div className="table-scroll" key={JSON.stringify(filters)} aria-busy={loading}>
@@ -348,5 +356,6 @@ export default function HistoryView({ info, active, revision, onChange, notify, 
       </footer>
     </div>
     {sale && <Ticket sale={sale} close={() => setSale(null)} canceled={canceled} redo={redo} undo={undo} />}
+    </>}
   </section>
 }

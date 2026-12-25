@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useDeferredValue, useEffect, useId, useMemo, useRef, useState } from 'react'
 import {
   ArrowDown, ArrowUp, ArrowUpDown, Check, ChevronLeft, ChevronRight, Columns3, FileCheck2,
   FileSpreadsheet, FolderOpen, ListFilter, LoaderCircle, PackagePlus, Percent, RefreshCw,
@@ -8,6 +8,7 @@ import { call, mensaje, moneda } from './bridge'
 import { CloseButton, Dropdown, Modal } from './Controls'
 import './prices.css'
 
+const modes = { mantener: 'No modificar stock', sumar: 'Sumar al stock actual', reemplazar: 'Reemplazar stock actual' }
 const estados = { 'Subió': 'bajo', 'Bajó': 'disponible', 'Sin cambios': 'archivado', 'Producto Nuevo': 'todos' }
 const porcentaje = new Intl.NumberFormat('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 const variacion = valor => valor == null ? '—' : porcentaje.format(valor) + ' %'
@@ -90,7 +91,7 @@ function Mapping({ file, profiles, supplier, columns, done, close }) {
       <div className="form-grid">
         {Object.entries(file.campos).map(([key, label]) => {
           const required = key === 'codigo' || key === 'costo'
-          return <label key={key} className="field min-w-0">{label}{required && ' *'}
+          return <label key={key} className="field min-w-0">{required ? label + ' *' : 'Columna ' + label + ' (opcional)'}
             <select className="input-control" value={mapping[key]} required={required} name={key}
               onChange={e => { setMapping({ ...mapping, [key]: e.target.value }); setError('') }}>
               <option value="">{required ? 'Elegir columna' : 'Sin asignar'}</option>
@@ -114,13 +115,13 @@ function Mapping({ file, profiles, supplier, columns, done, close }) {
   </Modal>
 }
 
-function Confirmation({ undo, quantity, confirm, busy, error, close }) {
+function Confirmation({ mode, undo, quantity, confirm, busy, error, close }) {
   const title = undo ? 'Deshacer última actualización' : 'Aplicar cambios'
   return <Modal title={title} onClose={close} busy={busy}>
     <header className="form-head"><h2>{title}</h2><CloseButton close={close} disabled={busy} /></header>
     <div className="form-body">
-      {undo ? <p>Se revertirá el último lote de precios. Los productos nuevos con movimientos se archivarán. Se conservarán las existencias actuales.</p> :
-        <p>Vas a aplicar los precios de <strong>{quantity} {quantity === 1 ? 'producto' : 'productos'}</strong>. Se creará un respaldo y un reporte de Excel. El stock se mantendrá intacto.</p>}
+      {undo ? <p>Se revertirá el último lote de precios. Los productos nuevos con movimientos se archivarán. Se revertirán las cantidades y mínimos del lote, respetando las ventas posteriores.</p> :
+        <p>Vas a aplicar los precios de <strong>{quantity} {quantity === 1 ? 'producto' : 'productos'}</strong>. Se creará un respaldo y un reporte de Excel. <strong>{modes[mode]}.</strong></p>}
     </div>
     <footer className="form-footer">
       {error && <p role="alert" className="form-error">{error}</p>}
@@ -134,15 +135,16 @@ function Confirmation({ undo, quantity, confirm, busy, error, close }) {
   </Modal>
 }
 
-function PriceTable({ preview, selection, changeSelection, applied, busy }) {
+function PriceTable({ link, stock, preview, selection, changeSelection, applied, busy }) {
   const [status, setStatus] = useState('')
   const [search, setSearch] = useState('')
   const [page, setPage] = useState(1)
   const [sort, setSort] = useState({ key: '', desc: false })
+  const term = useDeferredValue(search)
   const filtered = useMemo(() => {
-    const query = search.trim().toLowerCase()
+    const query = term.trim().toLowerCase()
     const result = preview.filas.filter(r => (!status || r.Estado === status) &&
-      (!query || r.Producto.toLowerCase().includes(query) || r.Codigo.toLowerCase().includes(query)))
+      (!query || r.Producto.toLowerCase().includes(query) || r.Codigo.toLowerCase().includes(query) || r.Origen.toLowerCase().includes(query)))
     if (sort.key) {
       result.sort((a, b) => {
         const x = a[sort.key], y = b[sort.key]
@@ -151,9 +153,9 @@ function PriceTable({ preview, selection, changeSelection, applied, busy }) {
       })
     }
     return result
-  }, [preview, status, search, sort])
+  }, [preview, status, term, sort])
   const pages = Math.max(1, Math.ceil(filtered.length / 50))
-  const count = filtered.reduce((n, r) => n + Number(selection.has(r.Codigo)), 0)
+  const count = filtered.reduce((n, r) => n + Number(selection.has(r.Origen)), 0)
   function sortBy(key, title, short) {
     const active = sort.key === key
     const Icon = active ? sort.desc ? ArrowDown : ArrowUp : ArrowUpDown
@@ -169,7 +171,7 @@ function PriceTable({ preview, selection, changeSelection, applied, busy }) {
   function select(rows, include) {
     if (applied || busy) return
     const next = new Set(selection)
-    for (const r of rows) include ? next.add(r.Codigo) : next.delete(r.Codigo)
+    for (const r of rows) include ? next.add(r.Origen) : next.delete(r.Origen)
     changeSelection(next)
   }
   return <div className="panel price-preview">
@@ -184,8 +186,8 @@ function PriceTable({ preview, selection, changeSelection, applied, busy }) {
       <div className="v5-chips">{['',...Object.keys(estados)].map(v=><button key={v} aria-pressed={status===v} onClick={()=>{setStatus(v);setPage(1)}}>{v==='Producto Nuevo'?'Nuevo':v||'Todos'}</button>)}</div>
     </div>
     <div className="table-scroll" key={JSON.stringify([page, sort, search, status])}>
-      <table aria-label="Cambios de precios">
-        <colgroup><col className="price-check" /><col /><col /><col /><col /><col /><col /></colgroup>
+      <table className={stock ? "with-stock" : ""} aria-label="Cambios de precios">
+        <colgroup><col className="price-check" /><col /><col /><col /><col /><col /><col />{stock && <><col/><col/><col/></>}</colgroup>
         <thead><tr>
           <th><input type="checkbox" aria-label="Incluir todos los resultados del filtro"
             title="Incluir o excluir todos los productos filtrados" disabled={!!applied || busy || !filtered.length}
@@ -199,17 +201,24 @@ function PriceTable({ preview, selection, changeSelection, applied, busy }) {
                 sortBy(key, title, short)}
             </th>
           })}
+          {stock && <><th>Stock actual</th><th>Stock nuevo</th><th>Cambio</th></>}
         </tr></thead>
         <tbody>
           {filtered.slice((page - 1) * 50, page * 50).map(row => {
-            const included = selection.has(row.Codigo)
-            return <tr key={row.Codigo} className={included ? '' : 'excluded'}
+            const included = selection.has(row.Origen)
+            return <tr key={row.Origen} className={included ? '' : 'excluded'}
               onDoubleClick={() => select([row], !included)}>
               <td><input type="checkbox" disabled={!!applied || busy} checked={included}
                 aria-label={'Incluir ' + row.Codigo} onDoubleClick={e => e.stopPropagation()}
                 onChange={e => select([row], e.target.checked)} /></td>
               <td title={row.Producto + ' · ' + row.Codigo}>
-                <span className="font-medium">{row.Producto}</span><span className="code">{row.Codigo}</span>
+                <span className="font-medium">{row.Producto}</span><span className="code">{row.Origen}{row.Codigo !== row.Origen && ' → ' + row.Codigo}</span>
+                {row.Sugerencia && !applied && <div className="match" onDoubleClick={e=>e.stopPropagation()}>
+                  <span className="status bajo">{row.Pendiente ? 'Posible coincidencia' : row.Codigo === row.Origen ? 'Alta nueva' : 'Vinculado'}</span>
+                  <small>{row.Sugerencia} · {row.Relacionado}</small>
+                  <div className="flex gap-3"><button className="link-action" disabled={busy} onClick={()=>link(row,row.Sugerencia)}>Vincular</button>
+                  <button className="link-action" disabled={busy} onClick={()=>link(row,'')}>Crear nuevo</button></div>
+                </div>}
               </td>
               {['Costo anterior', 'Costo nuevo', 'Precio de venta'].map(key => {
                 const value = row[key] == null ? '—' : moneda(row[key])
@@ -217,6 +226,8 @@ function PriceTable({ preview, selection, changeSelection, applied, busy }) {
               })}
               <td className="numeric" title={variacion(row['Diferencia_%'])}>{variacion(row['Diferencia_%'])}</td>
               <td><span className={'status ' + estados[row.Estado]}><i />{row.Estado}</span></td>
+              {stock && <><td className="numeric">{row['Stock actual']}</td><td className="numeric">{row['Stock nuevo']}<small className="code">Mín. {row.Mínimo}</small></td>
+              <td className="numeric"><span className={'status '+(row['Variación stock']>0?'disponible':row['Variación stock']<0?'bajo':'archivado')}>{row['Variación stock']>0?'+':''}{row['Variación stock']||'='}</span></td></>}
             </tr>
           })}
         </tbody>
@@ -236,7 +247,7 @@ function PriceTable({ preview, selection, changeSelection, applied, busy }) {
   </div>
 }
 
-export default function Prices({ info, active, revision, onChange, notify }) {
+export default function Prices({ importMode, info, active, revision, onChange, notify }) {
   const [file, setFile] = useState(null)
   const [profiles, setProfiles] = useState({})
   const [supplier, setSupplier] = useState('')
@@ -250,10 +261,15 @@ export default function Prices({ info, active, revision, onChange, notify }) {
   const [dialog, setDialog] = useState('')
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
+  const [mode,setMode] = useState('mantener')
+  const [links,setLinks] = useState({})
+  const stock = !!(columns.stock || columns.minimo)
+  const pending = preview?.filas.filter(row => row.Pendiente && selection.has(row.Origen)).length
   const summarySeq = useRef(0)
 
   function reset() {
     summarySeq.current++
+    setLinks({})
     setPreview(null)
     setSummary(null)
     setApplied(null)
@@ -299,11 +315,15 @@ export default function Prices({ info, active, revision, onChange, notify }) {
       if (!next) return
       reset()
       const mapping = mapear(next, profiles, supplier)
+      setMode(importMode)
       setFile(next)
       setColumns(mapping)
       if (validar(mapping)) setDialog('mapping')
     })
   }
+  useEffect(() => {
+    if (active && mode !== importMode) { reset(); setMode(importMode) }
+  }, [active,importMode])
   function changeSupplier(value) {
     reset()
     setSupplier(value)
@@ -316,10 +336,19 @@ export default function Prices({ info, active, revision, onChange, notify }) {
     if (validar(columns)) return setDialog('mapping')
     run('analyze', async () => {
       reset()
-      const next = await call('analizar_precios', file.id, supplier, columns, vat, margin)
+      const next = await call('analizar_precios', file.id, supplier, columns, vat, margin, stock ? mode : 'mantener')
       setPreview(next)
       setSummary(next.resumen)
-      setSelection(new Set(next.filas.map(r => r.Codigo)))
+      setSelection(new Set(next.filas.map(r => r.Origen)))
+    })
+  }
+  function link(row, target) {
+    run('link', async () => {
+      const choices = { ...links, [row.Origen]: target }
+      const next = await call('analizar_precios', file.id, supplier, columns, vat, margin, stock ? mode : 'mantener', choices)
+      setPreview(next)
+      setLinks(choices)
+      setSummary(await call('resumir_precios', next.id, Array.from(selection)))
     })
   }
   async function select(next) {
@@ -392,20 +421,23 @@ export default function Prices({ info, active, revision, onChange, notify }) {
         <button className="btn" disabled={!file || loading} data-action="mapping" onClick={() => setDialog('mapping')}>
           <Columns3 size={16} />Opciones avanzadas
         </button>
-        {file && !applied && <span className="price-hint truncate">{validar(columns) || 'Columnas asignadas'}</span>}
+        {stock && !applied && <Dropdown label="Modo de stock" options={Object.entries(modes)} value={mode}
+          active={mode !== 'mantener'} onChange={value=>{if(!loading){reset();setMode(value)}}} />}
+        {!!pending && !applied && <span className="status bajo">{pending} por resolver</span>}
+        {file && !stock && !pending && !applied && <span className="price-hint truncate">{validar(columns) || 'Columnas asignadas'}</span>}
         {applied && <span className="price-hint truncate" title={applied.reporte}>Lote {applied.lote} · {applied.reporte}</span>}
         <button className={'btn ml-auto ' + (preview && !applied ? '' : 'primary')} disabled={!file || loading}
           data-action="analyze" onClick={analyze}>
           {busy === 'analyze' ? <LoaderCircle className="animate-spin" size={16} /> : <Search size={16} />}
           {preview ? 'Volver a analizar' : 'Analizar lista'}
         </button>
-        <button className={'btn ' + (preview && !applied ? 'primary' : '')} disabled={loading || !summary || !selection.size || !!applied}
+        <button className={'btn ' + (preview && !applied ? 'primary' : '')} disabled={loading || !!pending || !summary || !selection.size || !!applied}
           data-action="apply" onClick={() => setDialog('apply')}>
           <Check size={16} />{applied ? 'Lote aplicado' : 'Aplicar cambios'}
         </button>
       </div>
     </div>
-    {loading && ["choose","analyze"].includes(busy) ? <div className="skeleton" /> : preview ? <PriceTable key={preview.id} {...{ preview, selection, applied }} busy={loading} changeSelection={select} /> :
+    {loading && ["choose","analyze"].includes(busy) ? <div className="skeleton" /> : preview ? <PriceTable key={file.id} {...{ stock, link, preview, selection, applied }} busy={loading} changeSelection={select} /> :
       <div className="panel price-empty">
         <span className="empty-icon"><FileCheck2 size={25} /></span>
         <h2>{file ? 'Archivo cargado' : 'Vista previa de precios'}</h2>
@@ -421,6 +453,6 @@ export default function Prices({ info, active, revision, onChange, notify }) {
         close()
       }} />}
     {active && (dialog === 'apply' || dialog === 'undo') &&
-      <Confirmation undo={dialog === 'undo'} quantity={selection.size} busy={loading} {...{ confirm, error, close }} />}
+      <Confirmation mode={stock?mode:"mantener"} undo={dialog === 'undo'} quantity={selection.size} busy={loading} {...{ confirm, error, close }} />}
   </section>
 }

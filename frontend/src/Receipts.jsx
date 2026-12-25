@@ -37,6 +37,7 @@ export function receiptLines(design, { venta, items }) {
   if (design.mostrar_direccion && design.direccion) row('center', design.direccion)
   if (design.mostrar_telefono && design.telefono) row('center', 'Tel. ' + design.telefono)
   if (design.mostrar_cuit && design.cuit) row('center', 'CUIT ' + design.cuit)
+  if (venta.cliente_nombre) row('center', venta.cliente_nombre)
   if (venta.anulada) row('notice', 'ANULADO')
   if (venta.borrador) row('notice', 'BORRADOR · SIN COBRAR')
   if (design.mostrar_numero && venta.id) row('number', 'Ticket #' + venta.id)
@@ -48,12 +49,17 @@ export function receiptLines(design, { venta, items }) {
   }
   divider()
   if (design.mostrar_descuento && venta.descuento > 0) {
-    row('pair', 'Subtotal', moneda(venta.subtotal ?? (venta.total + venta.descuento)))
+    row('pair', 'Subtotal', moneda(venta.subtotal ?? (venta.total + venta.descuento - (venta.ajuste_pago||0))))
     row('pair', 'Descuento', '−' + moneda(venta.descuento))
   }
+  if (venta.ajuste_pago) row('pair','Ajuste por pago',moneda(venta.ajuste_pago))
   row('total', 'TOTAL', moneda(venta.total))
   if (design.mostrar_pago) {
     row('pair', 'Medio de pago', venta.medio_pago)
+    if (venta.medio_pago === 'Pago mixto') {
+      const pagos = typeof venta.pagos==='string' ? JSON.parse(venta.pagos) : venta.pagos
+      for (const [medio,monto] of Object.entries(pagos)) row('pair',medio,moneda(monto))
+    }
     if (venta.recibido != null) {
       row('pair', 'Recibido', moneda(venta.recibido))
       row('pair', 'Vuelto', moneda(venta.vuelto))

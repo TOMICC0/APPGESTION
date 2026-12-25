@@ -48,8 +48,9 @@ class PreciosTest(TestCase):
     def test_perfil_y_analisis(self):
         self.assertEqual(self.archivo["cantidad"], 4)
         self.assertEqual(self.columnas["codigo"], "SKU")
+        self.assertEqual(self.archivo["automatico"]["costo"], "Importe")
         with self.assertRaises(ValueError):
-            self.api.guardar_perfil_precios(self.archivo["id"], "Marca", self.archivo["automatico"])
+            self.api.guardar_perfil_precios(self.archivo["id"], "Marca", {**self.columnas, "costo": ""})
         perfiles = self.api.guardar_perfil_precios(self.archivo["id"], "Marca", self.columnas)
         self.assertEqual(perfiles["Marca"], self.columnas)
         self.assertEqual(self.api.perfiles_precios(), perfiles)

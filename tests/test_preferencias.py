@@ -199,6 +199,6 @@ class PreferenciasTest(TestCase):
         self.assertFalse(self.api.actualizar_al_iniciar(False))
         with patch("updates.check_for_update", return_value={"version": "7.1.0"}) as consulta:
             self.assertEqual(self.api.buscar_actualizacion(), "7.1.0")
-            consulta.assert_called_once_with(self.api.informacion()["version"], "Gestor-Pro-v7.exe")
+            consulta.assert_called_once_with(self.api.informacion()["version"], "Gestor-Pro-v8.exe")
         with self.assertRaises(ValueError):
             self.api.instalar_actualizacion("3.0.0")

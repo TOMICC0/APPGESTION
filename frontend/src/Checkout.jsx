@@ -1,6 +1,7 @@
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { useDeferredValue } from 'react'
-import { CreditCard, ArrowLeftRight } from 'lucide-react'
+import { beep, EmptyTicket, Split } from "./PosTools"
+import { Star, Wallet, CreditCard, ArrowLeftRight } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowDown, ArrowUp, Banknote, Check, ListFilter, LoaderCircle, Minus, Package, Plus, ReceiptText, ScanBarcode,
@@ -25,16 +26,17 @@ function sorted(items, key, descending) {
   })
 }
 
-function Catalog({ products, cart, add, search, notify, busy, loading, error, retry }) {
+function Catalog({ star, products, cart, add, search, notify, busy, loading, error, retry }) {
   const [query, setQuery] = useState('')
   const [order, setOrder] = useState({ key: 'producto', desc: false })
+  const [onlyStock,setOnlyStock] = useState(false)
   const deferred = useDeferredValue(query)
   const list = useRef(null)
   const results = useMemo(() => {
-    const term = fold(deferred)
-    const found = term ? products.filter(p => fold(p.codigo).includes(term) || fold(p.producto).includes(term)) : products
-    return sorted(found, order.key, order.desc)
-  }, [products, deferred, order])
+    const term = fold(deferred.replace(/^\d+\*/, ""))
+    const found = term ? products.filter(p => fold(p.codigo).includes(term) || fold(p.codigo_barras).includes(term) || fold(p.producto).includes(term)) : products
+    return sorted(onlyStock ? found.filter(p=>p.stock_actual > (cart.get(p.codigo)||0)) : found, order.key, order.desc)
+  }, [products, deferred, order, onlyStock, cart])
   const virtual = useVirtualizer({count:results.length,getScrollElement:()=>list.current,estimateSize:()=>window.innerHeight<=740?48:56,overscan:6})
 
   function sortButton(key, label) {
@@ -56,24 +58,28 @@ function Catalog({ products, cart, add, search, notify, busy, loading, error, re
     if (e.ctrlKey || e.key !== 'Enter' || e.nativeEvent.isComposing) return
     e.preventDefault()
     if (e.repeat || !query.trim() || loading || busy) return
-    const code = clean(e.currentTarget.value)
-    const exact = products.find(p => p.codigo === code)
+    const [, qty, code] = clean(e.currentTarget.value).match(/^(?:(\d+)\*)?(.*)$/)
+    if (!code || Number(qty)===0) return notify('Revisá la cantidad y el código.',true)
+    const matches = products.filter(p => p.codigo === code || clean(p.codigo_barras) === code)
+    if (matches.length>1) return notify('Código ambiguo. Elegí el producto en la lista.',true)
+    const exact = matches[0]
     const match = exact || (deferred===query && results.length === 1 ? results[0] : null)
     if (!match) {
       notify(results.length ? 'Elegí un resultado o ingresá el código completo.' : 'No se encontró el producto.', true)
       search.current.select()
       return
     }
-    if (add(match)) change('')
+    if (add(match, Number(qty||1))) change('')
     else search.current.select()
   }
   return <section className="panel pos-catalog">
     <div className="pos-catalog-head">
-      <h2><Package size={18} />Productos <span className="pos-count">{results.length}</span></h2>
+      <h2><Package size={18} />Productos <span className="pos-count">{results.length}</span>
+        <label className="stock-check ml-auto"><input type="checkbox" checked={onlyStock} onChange={e=>setOnlyStock(e.target.checked)}/>Solo con stock</label></h2>
       <div className="search pos-search">
         <ScanBarcode size={18} />
         <input ref={search} value={query} aria-label="Buscar o escanear producto" disabled={busy} autoComplete="off"
-          onChange={e => change(e.target.value)} onKeyDown={scan} placeholder="Buscar por nombre o código…" />
+          onChange={e => change(e.target.value)} onKeyDown={scan} placeholder="Nombre, barras o 5*código…" />
         {query ? <button className="icon-button" onClick={() => { change(''); search.current.focus() }}
           aria-label="Borrar búsqueda"><X size={15} /></button> : <kbd>Ctrl F</kbd>}
       </div>
@@ -91,7 +97,10 @@ function Catalog({ products, cart, add, search, notify, busy, loading, error, re
           const remaining = Math.max(0, p.stock_actual - (cart.get(p.codigo) || 0))
           const status = !remaining ? 'agotado' : remaining <= p.stock_minimo ? 'bajo' : 'disponible'
           const price = moneda(p.precio_venta)
-          return <button key={p.codigo} ref={virtual.measureElement} data-index={row.index} style={{position:'absolute',top:0,left:0,transform:'translateY('+row.start+'px)'}} className="pos-product-grid pos-product"
+          return <div key={p.codigo} ref={virtual.measureElement} data-index={row.index} style={{position:'absolute',top:0,left:0,transform:'translateY('+row.start+'px)'}} className="pos-catalog-row">
+            <button className="icon-button" disabled={busy} aria-label={'Favorito ' + p.codigo} aria-pressed={!!p.favorito}
+              onClick={()=>star(p)}><Star size={16} fill={p.favorito?'currentColor':'none'}/></button>
+            <button className="pos-product-grid pos-product"
             title={p.producto + ' · ' + price + ' · ' + remaining + ' disponibles'}
             aria-label={'Agregar ' + p.producto + ' al ticket'} disabled={!remaining || busy || loading}
             onClick={e => { if (e.detail < 2 && add(p) && query) change('') }}>
@@ -99,7 +108,7 @@ function Catalog({ products, cart, add, search, notify, busy, loading, error, re
             <span className="pos-price">{price}</span>
             <span className={'status ' + status}>{remaining}</span>
             <span className="pos-add"><Plus size={15} /></span>
-          </button>
+          </button></div>
         })}</div>}
     </div>
   </section>
@@ -160,7 +169,7 @@ function useQuote(request) {
   return preview?.request === request ? preview : null
 }
 
-export default function Checkout({ pending, consume, info, active, revision, onChange, notify, search }) {
+export default function Checkout({ openShift, pending, consume, info, active, revision, onChange, notify, search }) {
   const [data, setData] = useState(null)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
@@ -171,6 +180,13 @@ export default function Checkout({ pending, consume, info, active, revision, onC
   const [type, setType] = useState('%')
   const [discount, setDiscount] = useState('')
   const [cash, setCash] = useState('')
+  const [customers,setCustomers] = useState([])
+  const [customer,setCustomer] = useState('')
+  const [budget,setBudget] = useState(null)
+  const [split,setSplit] = useState({primero:'Efectivo',segundo:'Transferencia',monto:''})
+  const [tabs,setTabs] = useState([null])
+  const [index,setIndex] = useState(0)
+  const last = useRef(null)
   const [receipt, setReceipt] = useState(null)
   const [busy, setBusy] = useState(false)
   const charging = useRef(false)
@@ -185,8 +201,9 @@ export default function Checkout({ pending, consume, info, active, revision, onC
     if (!active) return
     let stale = false
     setLoading(true)
-    call('catalogo_caja').then(response => {
+    Promise.all([call('catalogo_caja'),call('listar_clientes')]).then(([response,clients]) => {
       if (stale) return
+      setCustomers(clients)
       setData(response)
       setError('')
     }).catch(err => {
@@ -204,15 +221,18 @@ export default function Checkout({ pending, consume, info, active, revision, onC
   const units = rows.reduce((sum, row) => sum + Number(row.cantidad), 0)
   const invalid = rows.some(row => !Number.isInteger(row.cantidad) || row.cantidad < 1 || row.cantidad > 1000000)
   const short = rows.some(row => !row.stock_actual || row.cantidad > row.stock_actual)
+  const splitPending = payment==='Pago mixto' && !split.monto.trim()
   const request = useMemo(() => {
-    if (!active || loading || !rows.length || invalid || short) return null
+    if (!active || loading || !rows.length || invalid || short || splitPending) return null
     const items = rows.map(({ codigo, cantidad, precio_venta }) => ({ codigo, cantidad, precio_venta }))
-    return [items, payment, type, discount.trim(), cash.trim()]
-  }, [active, loading, rows, invalid, short, payment, type, discount, cash])
+    return [items, payment, type, discount.trim(), cash.trim(), {
+      cliente_id: Number(customer)||null, mixto: payment==='Pago mixto'?split:null, presupuesto_id:budget,
+    }]
+  }, [active, loading, rows, invalid, short, payment, type, discount, cash, customer, budget, split, info.caja])
   const preview = useQuote(request)
   // Estimación visual mientras responde Python. Nunca autoriza un cobro.
   const estimate = useMemo(() => {
-    if (!request || preview) return null
+    if (!request || preview || payment==='Pago mixto' || info.caja.ajustes[payment]) return null
     const cents = rows.map(r => Math.round(r.precio_venta * 100) * r.cantidad)
     const subtotal = cents.reduce((a,b)=>a+b,0)
     const rate = Number(discount.replace(',','.'))
@@ -228,9 +248,61 @@ export default function Checkout({ pending, consume, info, active, revision, onC
   const displayRows = sorted(rows.map((row, index) => ({ ...row, importe: quote?.importes?.[index] })),
     lineOrder, ['cantidad', 'precio_venta', 'importe'].includes(lineOrder))
   const issue = invalid ? 'Ingresá una cantidad entera entre 1 y 1.000.000.'
-    : short ? 'Revisá los productos sin stock suficiente.' : preview?.error
+    : short ? 'Revisá los productos sin stock suficiente.' : splitPending ? 'Ingresá el importe del primer pago.' : preview?.error
 
+  function switchTicket(next) {
+    if (busy || next === index || next >= 5) return
+    const saved = [...tabs]
+    saved[index] = { cart, payment, type, discount, cash, customer, budget, split, lineOrder, last:last.current }
+    const target = saved[next]
+    saved[next] = null
+    setTabs(saved)
+    setIndex(next)
+    setCart(target?.cart || new Map())
+    setPayment(target?.payment || 'Efectivo')
+    setType(target?.type || '%')
+    setDiscount(target?.discount || '')
+    setCash(target?.cash || '')
+    setCustomer(target?.customer || '')
+    setBudget(target?.budget || null)
+    setSplit(target?.split || {primero:'Efectivo',segundo:'Transferencia',monto:''})
+    setLineOrder(target?.lineOrder || '')
+    last.current = target?.last
+    search.current?.focus()
+  }
+  async function star(p) {
+    try {
+      await call('favorito_caja',p.codigo,!p.favorito)
+      onChange()
+    } catch(err) {notify(mensaje(err),true)}
+  }
+  function clearTicket() {
+    setCart(new Map())
+    setDiscount('')
+    setCash('')
+    setBudget(null)
+    setCustomer('')
+    setPayment('Efectivo')
+    setType('%')
+    setSplit({...split,monto:''})
+    last.current = null
+  }
+  async function saveBudget() {
+    if (charging.current || busy) return
+    charging.current = true
+    setBusy(true)
+    try {
+      const id = await call('guardar_presupuesto',rows,type,discount,Number(customer)||null)
+      clearTicket()
+      onChange()
+      notify('Presupuesto #' + id + ' guardado en Historial. No se descontó stock.')
+    } catch(err) {notify(mensaje(err),true)}
+    finally {charging.current=false;setBusy(false)}
+  }
   function loadTicket({venta, items}) {
+    setCustomer(venta.cliente_id ? String(venta.cliente_id) : '')
+    setBudget(venta.presupuesto_id || null)
+    last.current = items.at(-1)?.codigo
     setCart(new Map(items.map(item => [item.codigo, item.cantidad])))
     setPayment(info.pagos.includes(venta.medio_pago) ? venta.medio_pago : 'Efectivo')
     setCash('')
@@ -238,7 +310,7 @@ export default function Checkout({ pending, consume, info, active, revision, onC
     setDiscount(venta.descuento ? String(venta.descuento) : '')
     setLineOrder('')
     consume(null)
-    notify('Ticket #' + venta.id + ' cargado con precios actuales. Revisá el total antes de cobrar.')
+    notify((venta.presupuesto_id ? 'Presupuesto #' : 'Ticket #') + venta.id + ' cargado con precios actuales. Revisá el total antes de cobrar.')
   }
   useEffect(()=>{
     if(!active || !pending || loading || !data) return
@@ -255,6 +327,33 @@ export default function Checkout({ pending, consume, info, active, revision, onC
     if(!active) return
     function quick(e){
       if(document.querySelector('dialog[open]') || e.repeat) return
+      if (busy) return
+      if (e.key==='F2') {e.preventDefault();search.current?.focus();search.current?.select()}
+      if (e.key==='F4') {
+        e.preventDefault()
+        const select = document.querySelector('.pos select[name=pago]')
+        select?.focus()
+        try {select?.showPicker?.()} catch { /* sigue disponible con las flechas */ }
+      }
+      if (e.key==='F8') {
+        e.preventDefault()
+        const free = tabs.findIndex((t,i)=>i!==index && !t?.cart.size && !t?.customer)
+        if (tabs.length<5) switchTicket(tabs.length)
+        else if(free>=0) switchTicket(free)
+        else notify('Los cinco tickets están ocupados.',true)
+      }
+      if(e.key==='Escape') {
+        search.current?.parentElement.querySelector('button')?.click()
+        search.current?.focus()
+      }
+      if (['+','-'].includes(e.key) && !e.target.closest('input,select,textarea')) {
+        const code = cart.has(last.current) ? last.current : [...cart.keys()].at(-1)
+        if(code && products.has(code)) {
+          e.preventDefault()
+          if(e.key==='+') add(products.get(code))
+          else change(code,cart.get(code)-1)
+        }
+      }
       if(e.key==='F9'||(e.ctrlKey && e.key==='Enter')){
         e.preventDefault()
         document.querySelector('.pos-confirm')?.click()
@@ -262,7 +361,7 @@ export default function Checkout({ pending, consume, info, active, revision, onC
     }
     window.addEventListener('keydown',quick)
     return ()=>window.removeEventListener('keydown',quick)
-  },[active])
+  })
   function change(code, amount) {
     if (charging.current) return
     setCart(current => {
@@ -272,12 +371,15 @@ export default function Checkout({ pending, consume, info, active, revision, onC
       return next
     })
   }
-  function add(product) {
-    const amount = Number(cart.get(product.codigo) || 0) + 1
+  function add(product, qty=1) {
+    const amount = Number(cart.get(product.codigo) || 0) + qty
     if (amount > Math.min(product.stock_actual, 1000000)) {
+      if(info.caja.sonido) beep(true)
       notify('No podés agregar más unidades de ' + product.producto + '.', true)
       return false
     }
+    if(info.caja.sonido) beep()
+    last.current = product.codigo
     change(product.codigo, amount)
     search.current?.animate([{background:'#10b98144'},{background:'transparent'}],250)
     search.current?.focus()
@@ -293,9 +395,7 @@ export default function Checkout({ pending, consume, info, active, revision, onC
     try {
       const ticket = await call('confirmar_venta', quote.token)
       setReceipt(ticket.id)
-      setCart(new Map())
-      setDiscount('')
-      setCash('')
+      clearTicket()
       onChange()
       notify('Venta #' + ticket.id + ' registrada por ' + moneda(ticket.total) + '.')
       requestAnimationFrame(() => { if (search.current?.offsetWidth) search.current.focus() })
@@ -308,7 +408,7 @@ export default function Checkout({ pending, consume, info, active, revision, onC
     }
   }
   const draft = quote?.token ? {
-    venta: { ...quote, medio_pago: payment, borrador: true },
+    venta: { ...quote, cliente_nombre: customers.find(c=>c.id===Number(customer))?.nombre, medio_pago: payment, borrador: true },
     items: displayRows.map(row => ({ ...row, precio_unitario: row.precio_venta, total: row.importe })),
   } : null
 
@@ -322,17 +422,28 @@ export default function Checkout({ pending, consume, info, active, revision, onC
       </div>
     </Modal>}
     <header className="page-head">
-      <div><h1>Caja Rápida</h1><p>Escaneá un código y pulsá Enter, o elegí un producto.</p></div>
+      <div><h1>Caja Rápida</h1><p>F2 Buscar · F4 Pago · F8 Pausar · F9 / Ctrl+Enter Cobrar · ± Unidades · Esc Limpiar</p></div>
+      <button className="btn ml-auto" disabled={busy} onClick={openShift}><Wallet size={16}/>Arqueo</button>
       <ReceiptActions id={receipt} source="checkout" disabled={busy || !active} notify={notify} />
     </header>
     <div className="pos-layout">
       <div className="pos-sidebar">
-        <Catalog products={data?.productos || []} {...{ cart, add, search, notify, busy, loading, error, retry }} />
+        <Catalog star={star} products={data?.productos || []} {...{ cart, add, search, notify, busy, loading, error, retry }} />
         <DailySummary data={data?.hoy} />
       </div>
       <section className="panel pos-ticket">
+        <div className="quick-views ticket-tabs">
+          {tabs.map((t,i)=><button key={i} disabled={busy} aria-pressed={i===index} onClick={()=>switchTicket(i)}>
+            Ticket {i+1}{!!t?.cart.size && <i/>}
+          </button>)}
+          {tabs.length<5 && <button disabled={busy} onClick={()=>switchTicket(tabs.length)}>+ En espera</button>}
+        </div>
         <header className="pos-ticket-head">
-          <h2><ShoppingCart size={18} />Ticket de venta</h2>
+          <select className="input-control customer-select" aria-label="Cliente" disabled={busy} value={customer}
+            onChange={e=>{setCustomer(e.target.value);if(!e.target.value && payment==='Cuenta corriente') setPayment('Efectivo')}}>
+            <option value="">Consumidor Final</option>
+            {customers.map(c=><option key={c.id} value={c.id}>{c.nombre} · {c.documento || '#'+c.id}</option>)}
+          </select>
           <div className="pos-ticket-tools">
             <ReceiptActions source="draft" draft={draft} disabled={busy || !active} notify={notify} />
             <span className="pos-count">{units} {units === 1 ? 'unidad' : 'unidades'}</span>
@@ -349,16 +460,12 @@ export default function Checkout({ pending, consume, info, active, revision, onC
         <div className="pos-scroll" ref={lines}>
           {rows.length ? displayRows.map(item =>
             <TicketLine key={item.codigo} {...{ item, change, busy }} amount={item.importe} />)
-            : <div className="pos-empty">
-              <span className="empty-icon"><ShoppingCart size={23} /></span>
-              <strong>El ticket está vacío</strong>
-              <button className="btn primary" onClick={()=>search.current?.focus()}>Buscar producto</button>
-            </div>}
+            : <EmptyTicket {...{data,add,notify,busy}}/>}
         </div>
         <footer className="pos-payment">
           <div className="pos-payment-fields">
             <div className="field">
-              <div className="v5-chips discount"><label htmlFor="pos-discount">Desc.</label>{[5,10,15].map(v=><button key={v} disabled={busy} aria-pressed={type==='%'&&discount===String(v)} onClick={()=>{setType('%');setDiscount(String(v))}}>{v}%</button>)}</div>
+              <div className="v5-chips discount"><label htmlFor="pos-discount">Desc.</label>{info.caja.chips.map(v=><button key={v} disabled={busy} aria-pressed={type==='%'&&discount===String(v)} onClick={()=>{setType('%');setDiscount(String(v))}}>{v}%</button>)}</div>
               <div className="input-control pos-discount">
                 <input id="pos-discount" inputMode="decimal" name="descuento" value={discount} disabled={busy}
                   onChange={e => setDiscount(e.target.value)} placeholder="0" />
@@ -369,7 +476,9 @@ export default function Checkout({ pending, consume, info, active, revision, onC
             <label className="field"><span className="flex gap-2 items-center">{payment==="Efectivo"?<Banknote size={15}/>:payment==="Transferencia"?<ArrowLeftRight size={15}/>:<CreditCard size={15}/>} Medio de pago</span>
               <select name="pago" className="input-control" disabled={busy} value={payment}
                 onChange={e => { setPayment(e.target.value); setCash('') }}>
-                {info?.pagos?.map(p => <option key={p}>{p}</option>)}
+                {info.pagos.map(p => <option key={p} value={p}>{p}{info.caja.ajustes[p] ? ' (' + (info.caja.ajustes[p]>0?'+':'')+info.caja.ajustes[p]+'%)' : ''}</option>)}
+                <option>Pago mixto</option>
+                {!!customer && <option value="Cuenta corriente">Cuenta corriente / Fiado</option>}
               </select>
             </label>
             {cashPayment && <>
@@ -385,18 +494,28 @@ export default function Checkout({ pending, consume, info, active, revision, onC
               </div>
             </>}
           </div>
+          {payment==='Pago mixto' && <Split value={split} change={setSplit} methods={info.pagos} rates={info.caja.ajustes} {...{quote,busy}}/>}
+          {cashPayment && rows.length>0 && <div className="quick-views bills">
+            {['',10000,20000,50000].map(n=><button key={n} disabled={busy} onClick={()=>setCash(String(n))}>
+              {n ? '$'+n.toLocaleString('es-AR') : 'Exacto'}</button>)}
+          </div>}
           <div className="pos-bill">
             {issue ? <span className="danger-text" role="alert">{issue}</span> :
               <><span>Subtotal {quote ? moneda(quote.subtotal) : '—'}</span>
-                <span>Descuento {quote ? moneda(quote.descuento) : '—'}</span></>}
+                <span>Descuento {quote ? moneda(quote.descuento) : '—'}</span>
+                {!!quote?.ajuste_pago && <span>Ajuste {moneda(quote.ajuste_pago)}</span>}</>}
           </div>
           <div className="pos-total">
             <span>Total a cobrar</span><strong>{quote ? moneda(quote.total) : '—'}</strong>
           </div>
+          <div className="flex items-center gap-2">
+          <button className="btn" onClick={saveBudget} disabled={busy||!rows.length||invalid||loading||!!budget}
+            title="Se guarda sin recargos de pago ni movimiento de stock">{budget?'Presup. #'+budget:'Guardar presupuesto'}</button>
           <button className="btn pos-confirm" disabled={busy || !quote?.token} onClick={charge}>
             {busy ? <LoaderCircle className="animate-spin" size={18} /> : <Check size={18} />}
             {busy ? 'Registrando venta…' : 'Confirmar venta · F9'}
           </button>
+          </div>
         </footer>
       </section>
     </div>

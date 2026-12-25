@@ -8,6 +8,7 @@ from datetime import date
 
 if __package__:
     from . import database as db, dialogos
+    from .gestion import GestionMixin
     from .caja import CajaMixin
     from .historial import HistorialMixin
     from .precios import PreciosMixin
@@ -16,6 +17,7 @@ if __package__:
 else:
     import database as db
     import dialogos
+    from gestion import GestionMixin
     from caja import CajaMixin
     from historial import HistorialMixin
     from precios import PreciosMixin
@@ -54,7 +56,7 @@ def _filtrar(productos, filtros):
         raise ValueError("Seleccioná un estado válido.")
     def coincide(p):
         if estado == "todos":
-            return p["activo"]
+            return p["activo"] or filtros.get("activos") is False and not filtros.get("favoritos")
         if estado == "critico":
             return _estado(p) in ("bajo", "agotado")
         return _estado(p) == estado
@@ -82,7 +84,9 @@ def _existente(codigo):
 
 
 _SIN_SESION = {"informacion", "sesion", "cambiar_operador"}
-_VENDEDOR = {"catalogo_caja", "cotizar_venta", "confirmar_venta", "datos_comprobante",
+_VENDEDOR = {"preferencias_inventario", "favorito_caja", "listar_clientes", "guardar_cliente", "ficha_cliente", "registrar_entrega",
+             "guardar_presupuesto", "presupuestos", "estado_caja", "operar_caja",
+             "catalogo_caja", "cotizar_venta", "confirmar_venta", "datos_comprobante",
              "guardar_comprobante", "historial_ventas", "detalle_venta", "anular_venta",
              "deshacer_accion", "listar_productos", "resumen"}
 
@@ -131,7 +135,7 @@ def _proteger_puente(cls):
 
 
 @_proteger_puente
-class InventarioAPI(PreferenciasMixin, PreciosMixin, CajaMixin, HistorialMixin):
+class InventarioAPI(GestionMixin, PreferenciasMixin, PreciosMixin, CajaMixin, HistorialMixin):
     def __init_subclass__(cls, **kwargs):
         super().__init_subclass__(**kwargs)
         _proteger_puente(cls)
@@ -153,8 +157,10 @@ class InventarioAPI(PreferenciasMixin, PreciosMixin, CajaMixin, HistorialMixin):
             consulta = filtros.get("buscar", "").strip()
             coincidencias = db.buscar_productos(consulta, incluir_archivados=True) if consulta else productos
         filas = _filtrar(coincidencias, filtros)
+        if filtros.get("favoritos"):
+            filas = [p for p in filas if p["favorito"]]
         campo = filtros.get("orden", "producto")
-        if campo not in ("producto", "codigo", "categoria", "stock_actual", "stock_minimo", "costo_actual", "precio_venta", "estado"):
+        if campo not in ("codigo_barras", "marca", "unidad", "proveedor", "producto", "codigo", "categoria", "stock_actual", "stock_minimo", "costo_actual", "precio_venta", "estado"):
             raise ValueError("Columna de orden inválida.")
 
         def clave(p):
@@ -162,12 +168,15 @@ class InventarioAPI(PreferenciasMixin, PreciosMixin, CajaMixin, HistorialMixin):
             return (valor.casefold() if isinstance(valor, str) else valor, p["codigo"])
 
         filas.sort(key=clave, reverse=bool(filtros.get("descendente")))
+        if filtros.get("solo_codigos"):
+            return {"codigos": [p["codigo"] for p in filas if p["activo"]]}
         limite = max(1, min(100, int(filtros.get("limite", 25))))
         paginas = max(1, (len(filas) + limite - 1) // limite)
         pagina = max(1, min(paginas, int(filtros.get("pagina", 1))))
         inicio = (pagina - 1) * limite
         return {
             "productos": [dict(p, estado=_estado(p)) for p in filas[inicio:inicio + limite]],
+            "seleccionables": sum(p["activo"] for p in filas),
             "resumen": _resumen(productos), "cantidad": len(filas), "pagina": pagina, "paginas": paginas,
         }
 
@@ -184,13 +193,14 @@ class InventarioAPI(PreferenciasMixin, PreciosMixin, CajaMixin, HistorialMixin):
 
     def _guardar(self, datos, nuevo):
         valores = {}
-        for nombre in ("codigo", "producto", "categoria", "marca", "unidad", "proveedor"):
+        for nombre in ("codigo", "producto", "categoria", "marca", "unidad", "proveedor", "codigo_barras"):
             valor = datos.get(nombre, "")
             if not isinstance(valor, str):
                 raise ValueError(f"Revisá el campo {nombre}.")
             valores[nombre] = valor.strip()
         for campo in ("costo_actual", "precio_venta"):
             valores[campo] = datos.get(campo, 0)
+        valores["favorito"] = datos.get("favorito", False) in (True, 1, "on")
         valores["stock_minimo"] = _entero(datos.get("stock_minimo", 5), "El mínimo")
         db.guardar_producto(valores, nuevo=nuevo)
         return _existente(valores["codigo"])

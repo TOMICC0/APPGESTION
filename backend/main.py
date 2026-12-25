@@ -1,4 +1,4 @@
-"""Ventana de escritorio de Gestor Pro v7."""
+"""Ventana de escritorio de Gestor Pro v8."""
 from __future__ import annotations
 
 import argparse
@@ -43,7 +43,7 @@ def crear_ventana(dev=False):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Gestor Pro v7")
+    parser = argparse.ArgumentParser(description="Gestor Pro v8")
     parser.add_argument("--dev", action="store_true", help="Usar Vite en localhost:5173")
     args = parser.parse_args()
     dev = args.dev and not getattr(sys, "frozen", False)

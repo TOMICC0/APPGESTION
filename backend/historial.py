@@ -14,7 +14,7 @@ else:
 
 def _consultar(filtros):
     pago = filtros.get("pago", "Todos")
-    if pago not in ("Todos", *db.PAGOS, "Sin especificar"):
+    if pago not in ("Todos", *db.PAGOS, db.com.MIXTO, db.com.FIADO, "Sin especificar"):
         raise ValueError("Seleccioná un medio de pago válido.")
     ticket = str(filtros.get("consulta", "")).strip().removeprefix("#")
     try:

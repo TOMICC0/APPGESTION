@@ -1,10 +1,11 @@
-import { useState } from 'react'
+import { Bulk, Columns, Inline, useSaved, Views } from './InventoryTools'
+import { useMemo, useState, useRef } from 'react'
 import {
   ArrowDown, ArrowUp, ArrowUpDown, CircleCheck, ChevronLeft, ChevronRight, CircleX,
-  Download, Hammer, Layers, ListFilter, LoaderCircle, Package, PackageOpen, PackagePlus, Plus,
+  Upload, Star, Download, Hammer, Layers, ListFilter, LoaderCircle, Package, PackageOpen, PackagePlus, Plus,
   Search, TriangleAlert, Wrench, Ruler, Nut, Drill, LockKeyhole, Hand, X, RotateCcw,
 } from 'lucide-react'
-import { estados, inicial, moneda } from './bridge'
+import { call, mensaje, estados, inicial, moneda } from './bridge'
 import { Dropdown, RowMenu } from './Controls'
 
 const cards = [
@@ -15,8 +16,10 @@ const cards = [
 ]
 
 const headers = [
-  ['producto', 'Producto'], ['categoria', 'Categoría'], ['costo_actual', 'Costo'],
-  ['precio_venta', 'Precio de venta'], ['stock_actual', 'Stock'], ['estado', 'Estado'],
+  ['producto','Producto',202], ['codigo_barras','Código de barras',150,true], ['marca','Marca',110,true],
+  ['unidad','Unidad',90,true], ['categoria','Categoría',105,true], ['proveedor','Proveedor',122,true],
+  ['costo_actual','Costo',99,true], ['precio_venta','Precio de venta',137], ['margen','Margen %',95,true],
+  ['stock_actual','Stock',76], ['stock_minimo','Mínimo',77,true], ['estado','Estado',110],
 ]
 
 const glyphs = [
@@ -24,27 +27,29 @@ const glyphs = [
   [/métrica|nivel|regla/i, Ruler], [/tornillo|tuerca|bul[oó]n/i, Nut], [/candado/i, LockKeyhole], [/guante/i, Hand],
 ]
 
-function ProductRow({ product, open, session }) {
+function ProductRow({ product, open, session, visible, selected, toggle, refresh, notify }) {
   const Icon = glyphs.find(([pattern]) => pattern.test(product.producto))?.[1] || Package
   const active = !!product.activo
   return <tr>
+    {session.admin && <td className="check-cell"><input type="checkbox" checked={selected.has(product.codigo)} disabled={!active}
+      aria-label={'Seleccionar '+product.codigo} onChange={()=>toggle(product.codigo)}/></td>}
     <td>
       <button disabled={!session.admin} className="product-entry disabled:opacity-100" onClick={() => open(active ? 'edit' : 'restore', product)}
         title={product.producto + ' · ' + product.codigo}>
         <span className="item-icon"><Icon size={18} /></span>
         <span className="min-w-0 text-left">
           <span className="product-name font-medium">{product.producto}</span>
-          <span className="code">{product.codigo}</span>
+          <span className="code">{product.codigo} {!!product.favorito && <Star size={11} className="inline text-accent-text" fill="currentColor"/>}</span>
         </span>
       </button>
     </td>
-    <td className="category-column" title={product.categoria}>{product.categoria || '—'}</td>
-    {session.ver_costos && <td className="numeric cost-column" title={moneda(product.costo_actual)}>{moneda(product.costo_actual)}</td>}
-    <td className="numeric font-medium" title={moneda(product.precio_venta)}>{moneda(product.precio_venta)}</td>
-    <td className="numeric" title={'Mínimo de stock: ' + product.stock_minimo}>
-      {product.stock_actual} <span className="text-slate-400 text-xs">{product.unidad === 'unidad' || !product.unidad ? 'ud.' : product.unidad}</span>
-      <span className="code">Mín. {product.stock_minimo}</span>
-    </td>
+    {visible.slice(1,-1).map(([key])=>{
+      if(['stock_actual','stock_minimo','precio_venta'].includes(key)) return <Inline key={key} field={key} enabled={session.admin && active}
+        {...{product,notify,refresh}}>{key==='precio_venta'?moneda(product[key]):product[key]}</Inline>
+      if(key==='margen') return <td key={key} className="numeric">{product.precio_venta>0?((1-product.costo_actual/product.precio_venta)*100).toFixed(1)+'%':'—'}</td>
+      if(key==='costo_actual') return <td className="numeric" key={key}>{moneda(product[key])}</td>
+      return <td key={key} title={product[key]}>{product[key]||'—'}</td>
+    })}
     <td><span className={'status ' + product.estado}><i />{active ? estados[product.estado] : 'Archivado'}</span></td>
     {session.admin && <td><div className="flex items-center justify-end gap-1">
       {active && <button type="button" className="icon-button adjust" aria-label={'Ajustar stock de ' + product.producto}
@@ -54,28 +59,33 @@ function ProductRow({ product, open, session }) {
   </tr>
 }
 
-function InventoryTable({ session, filters, data, update, loading, error, reload, open, clear }) {
+function InventoryTable({ session, filters, data, update, loading, error, reload, open, clear, visible, selected, toggle, selectAll, refresh, notify }) {
   const sorted = filters.descendente ? ArrowDown : ArrowUp
-  const hasFilters = filters.buscar || filters.categoria || filters.estado !== 'todos'
+  const hasFilters = filters.favoritos || filters.buscar || filters.categoria || filters.estado !== 'todos'
   function sort(column) {
     update({ orden: column, descendente: filters.orden === column && !filters.descendente })
   }
   return <div className="table-scroll" aria-busy={loading}>
-    <table aria-label="Inventario de productos">
+    <table className={visible.length>7?'many':''} aria-label="Inventario de productos" style={{minWidth:visible.reduce((n,col)=>n+col[2],session.admin?120:0)}}>
       <colgroup>
-        <col /><col className="col-category" />{session.ver_costos && <col className="col-cost" />}<col className="col-price" />
-        <col className="col-stock" /><col className="col-state" />{session.admin && <col className="col-actions" />}
+        {session.admin && <col style={{width:36}}/>}
+        {visible.map(([key,,width])=><col className={key==='producto'?'name':''} key={key} style={{width:key==='producto'?undefined:width}}/>)}
+        {session.admin && <col style={{width:84}}/>}
       </colgroup>
       <thead><tr>
-        {headers.map(([key, label], i) => {
-          if (key === 'costo_actual' && !session.ver_costos) return null
+        {session.admin && <th className="check-cell"><input type="checkbox" aria-label="Seleccionar todos los filtrados"
+          disabled={loading || !data.seleccionables || filters.estado==='archivado'} checked={!!selected.size && selected.size===data.seleccionables}
+          ref={node=>{if(node)node.indeterminate=!!selected.size&&selected.size!==data.seleccionables}}
+          onChange={e=>selectAll(e.target.checked)}/></th>}
+        {visible.map(([key, label], i) => {
+          if (key==='margen')return <th key={key} className="numeric">{label}</th>
           const active = filters.orden === key
           const Icon = active ? sorted : ArrowUpDown
-          const secondary = key === 'producto' ? ['codigo', 'Código'] : key === 'stock_actual' ? ['stock_minimo', 'Mín.'] : null
+          const secondary = key === 'producto' ? ['codigo', 'Código'] : null
           const selected = active || filters.orden === secondary?.[0]
           return <th key={key} scope="col" aria-sort={selected ? (filters.descendente ? 'descending' : 'ascending') : 'none'}>
-            <div className={'inventory-sorts ' + (i >= 2 && i <= 4 ? 'justify-end' : '')}>
-              <button className={active ? 'sorted' : ''} onClick={() => sort(key)}>{label}
+            <div className={'inventory-sorts ' + (['stock_actual','stock_minimo','costo_actual','precio_venta'].includes(key) ? 'justify-end' : '')}>
+              <button className={active ? 'sorted' : ''} onClick={() => sort(key)}>{key==='precio_venta'?<><span className="wide-price">Precio de venta</span><span className="short-price">Venta</span></>:label}
                 {(!secondary || active) && <Icon size={13} />}</button>
               {secondary && <button className={filters.orden === secondary[0] ? 'sorted' : ''}
                 title={i === 4 ? 'Ordenar por stock mínimo' : 'Ordenar por código'}
@@ -86,7 +96,7 @@ function InventoryTable({ session, filters, data, update, loading, error, reload
         {session.admin && <th scope="col" className="text-right">Acciones</th>}
       </tr></thead>
       <tbody>
-        {!error && data.productos.map(p => <ProductRow session={session} product={p} key={p.codigo} open={open} />)}
+        {!error && data.productos.map(p => <ProductRow {...{visible,selected,toggle,refresh,notify}} session={session} product={p} key={p.codigo} open={open} />)}
       </tbody>
     </table>
     {(error || !data.productos.length) && <div className="empty">
@@ -100,12 +110,34 @@ function InventoryTable({ session, filters, data, update, loading, error, reload
   </div>
 }
 
-export default function Inventory({ session, filters, data, update, loading, error, reload, open, search, exportOrder, exporting }) {
+export default function Inventory({ importList, notify, refresh, session, filters, data, update, loading, error, reload, open, search, exportOrder, exporting }) {
   const { resumen, cantidad, pagina, paginas } = data
+  const [cols,setCols]=useSaved('columnas',['categoria','costo_actual','stock_minimo'])
+  const options = useMemo(()=>headers.filter(([key])=>session.ver_costos || !['costo_actual','margen'].includes(key)),[session.ver_costos])
+  const visible = useMemo(()=>options.filter(([key,,,optional])=>!optional || cols.includes(key)),[cols,options])
+  const [selected,setSelected] = useState(new Set())
+  const selecting = useRef(0)
+  const clear = ()=>{selecting.current++;setSelected(new Set())}
+  function toggle(code){
+    selecting.current++
+    const next=new Set(selected)
+    if(next.has(code))next.delete(code)
+    else next.add(code)
+    setSelected(next)
+  }
+  async function selectAll(include){
+    if(!include)return clear()
+    try {
+      const seq=++selecting.current
+      const result=await call('listar_productos',{...filters,solo_codigos:true})
+      if(seq===selecting.current)setSelected(new Set(result.codigos))
+    } catch(err){notify(mensaje(err),true)}
+  }
   const [scrollKey, setScrollKey] = useState(0)
   const first = cantidad ? (pagina - 1) * filters.limite + 1 : 0
   const last = Math.min(pagina * filters.limite, cantidad)
   const change = values => {
+    if(!values.pagina || values.estado!==undefined)clear()
     setScrollKey(k => k + 1)
     update(values)
   }
@@ -117,7 +149,8 @@ export default function Inventory({ session, filters, data, update, loading, err
           title="Descargar pedido de reposición en Excel">
           {exporting ? <LoaderCircle size={16} className="animate-spin" /> : <Download size={16} />}Exportar pedido
         </button>
-        <button className="btn primary" onClick={() => open('new')} disabled={!!error || !resumen}>
+        <button className="btn primary" onClick={importList}><Upload size={16}/>Importar lista / inventario</button>
+        <button className="btn" onClick={() => open('new')} disabled={!!error || !resumen}>
           <Plus size={18} />Nuevo producto
         </button>
       </div>}
@@ -126,17 +159,19 @@ export default function Inventory({ session, filters, data, update, loading, err
     <div className="grid grid-cols-4 gap-3.5 stats">
       {cards.map(([state, title, Icon, key]) =>
         <button key={state} aria-pressed={filters.estado === state} className={'stat ' + state}
-          onClick={() => change({ estado: state === filters.estado ? 'todos' : state, buscar: '', categoria: '' })}>
+          onClick={() => change({ ...inicial, estado: state === filters.estado ? 'todos' : state, buscar: '', categoria: '' })}>
           <span className="stat-info"><span>{title}</span><strong>{resumen ? resumen[key].toLocaleString('es-AR') : '—'}</strong></span>
           <span className="stat-icon"><Icon size={21} /></span>
         </button>)}
     </div>
 
     <section className="inventory-panel">
+      <Views filters={filters} initial={inicial} change={change}/>
       <div className="toolbar">
+        <Columns {...{cols,setCols}} options={options.filter(c=>c[3])}/>
         <div className="search">
           <Search size={17} />
-          <input ref={search} aria-label="Buscar en inventario" autoComplete="off" placeholder="Buscar por nombre o código…"
+          <input ref={search} aria-label="Buscar en inventario" autoComplete="off" placeholder="Nombre, código o barras…"
             value={filters.buscar} onChange={e => change({ buscar: e.target.value })} />
           {filters.buscar ? <button className="icon-button" aria-label="Borrar búsqueda"
             onClick={() => { change({ buscar: '' }); search.current.focus() }}><X size={15} /></button> : <kbd>Ctrl F</kbd>}
@@ -148,12 +183,13 @@ export default function Inventory({ session, filters, data, update, loading, err
         <Dropdown label="Estado" icon={ListFilter} value={filters.estado} active={filters.estado !== 'todos'}
           options={Object.entries(estados)} onChange={estado => change({ estado })} />
         <button type="button" className="btn square" title="Restablecer filtros y orden" aria-label="Restablecer filtros y orden"
-          onClick={() => change(inicial)} disabled={!filters.buscar && !filters.categoria && filters.estado === 'todos' && filters.orden === 'producto' && !filters.descendente}>
+          onClick={() => change(inicial)} disabled={filters.activos && !filters.favoritos && !filters.buscar && !filters.categoria && filters.estado === 'todos' && filters.orden === 'producto' && !filters.descendente}>
           <RotateCcw size={16} />
         </button>
       </div>
       <InventoryTable session={session} key={scrollKey} {...{ filters, data, loading, error, reload, open }}
-        update={change} clear={() => change(inicial)} />
+        {...{visible,selected,toggle,selectAll,refresh,notify}} update={change} clear={() => change(inicial)} />
+      {!!selected.size && <Bulk {...{selected,clear,refresh,notify}}/>}
       <footer className="pagination">
         <span>{first}–{last} de {cantidad} {cantidad === 1 ? 'producto' : 'productos'}</span>
         <div className="flex items-center gap-2">

@@ -129,7 +129,7 @@ def _guardar(conn, valores):
 
 def _preferencia_actualizaciones():
     # Opt-in propio de esta PC. Restaurar una base ajena no activa consultas externas.
-    return db.DB_PATH.parent / "buscar_actualizaciones_v7"
+    return db.DB_PATH.parent / "buscar_actualizaciones_v8"
 
 
 class PreferenciasMixin:
@@ -139,10 +139,11 @@ class PreferenciasMixin:
     def informacion(self):
         with self._lock, db.conectar() as conn:
             filas = dict(conn.execute("SELECT clave, valor FROM configuracion"))
+            caja = db.com.opciones(conn)
         diseno = _leer_diseno(filas)
         cfg = {k: filas.get(k, v) for k, v in db.CONFIG_INICIAL.items()}
         return {
-            **cfg, "ruta_logo": cfg["logo"], "logo": diseno["logo"], "diseno": diseno,
+            **cfg, "caja": caja, "ruta_logo": cfg["logo"], "logo": diseno["logo"], "diseno": diseno,
             "motivos": list(db.AJUSTES), "pagos": list(db.PAGOS), "hoy": date.today().isoformat(),
             "version": VERSION, "empaquetada": bool(getattr(sys, "frozen", False)),
             "actualizaciones": _preferencia_actualizaciones().is_file(),
@@ -265,7 +266,7 @@ class PreferenciasMixin:
     def buscar_actualizacion(self):
         from updates import check_for_update
         try:
-            release = check_for_update(VERSION, "Gestor-Pro-v7.exe")
+            release = check_for_update(VERSION, "Gestor-Pro-v8.exe")
         except (OSError, ValueError, KeyError) as exc:
             raise ValueError("No se pudieron consultar las actualizaciones. Intentá más tarde.") from exc
         self._actualizacion = release

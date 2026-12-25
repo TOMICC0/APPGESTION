@@ -8,7 +8,8 @@ from . import database as db
 
 def _conteos(conn):
     return {tabla: conn.execute(f"SELECT count(*) FROM {tabla}").fetchone()[0]
-            for tabla in ("productos", "ventas", "movimientos_stock", "historial_actualizaciones")}
+            for tabla in ("productos", "ventas", "movimientos_stock", "historial_actualizaciones",
+                          "presupuestos", "movimientos_cliente", "movimientos_caja", "sesiones_caja")}
 
 
 def _copias():
@@ -76,6 +77,7 @@ class AccionesMixin:
                         (SELECT max(id) FROM movimientos_stock WHERE venta_id=?)=?""", (clave, clave, valor))
                     if not cur.rowcount:
                         raise ValueError("El ticket ya cambió. Actualizá el historial.")
+                    db.com.contabilizar(conn, clave, "Deshacer anulación")
                     for item in db._items_venta(conn, clave):
                         db._movimiento(conn, item["codigo"], -item["cantidad"], "Deshacer anulación", clave)
                 elif tipo == "stock":
@@ -133,6 +135,7 @@ class AccionesMixin:
                             or respaldo.execute("PRAGMA foreign_key_check").fetchone()
                             or _conteos(respaldo) != previo[3]):
                         raise ValueError("No se pudo verificar la copia. El inventario se conserva.")
+                db.limpiar_operaciones(conn)
                 for tabla in ("movimientos_stock", "venta_items", "ventas", "historial_actualizaciones", "productos"):
                     conn.execute(f"DELETE FROM {tabla}")
                 conn.execute("DELETE FROM sqlite_sequence WHERE name='ventas'")

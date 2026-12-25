@@ -108,7 +108,7 @@ class PreciosMixin:
             db.guardar_perfil(proveedor, columnas)
             return db.perfiles()
 
-    def analizar_precios(self, archivo_id, proveedor, mapeo, con_iva, margen):
+    def analizar_precios(self, archivo_id, proveedor, mapeo, con_iva, margen, modo="mantener", enlaces=None):
         with self._lock:
             columnas = self._columnas(archivo_id, mapeo)
             self._analisis = None
@@ -118,12 +118,13 @@ class PreciosMixin:
             listas = _procesador()
             filas, invalidas, duplicadas = listas.analizar_precios(
                 self._lista.tabla, columnas, db.buscar_productos(incluir_archivados=True),
-                iva if con_iva else 0, margen,
+                iva if con_iva else 0, margen, modo, enlaces,
             )
             analisis = _Analisis(uuid4().hex, proveedor.strip(), self._lista.nombre, filas, iva)
             self._analisis = analisis
             visibles = ("Codigo", "Producto", "Costo anterior", "Costo nuevo", "Precio de venta",
-                        "Diferencia_%", "Estado")
+                        "Diferencia_%", "Estado", "Origen", "Sugerencia", "Relacionado", "Pendiente",
+                        "Stock actual", "Stock nuevo", "Variación stock", "Mínimo", "Barras")
             return {
                 "id": analisis.id, "invalidas": invalidas, "duplicadas": duplicadas,
                 "filas": [{clave: fila[clave] for clave in visibles} for fila in filas],
@@ -136,7 +137,7 @@ class PreciosMixin:
         if not isinstance(codigos, list) or not all(isinstance(c, str) for c in codigos):
             raise ValueError("La selección de productos no es válida.")
         incluir = set(codigos)
-        filas = [f for f in self._analisis.filas if f["Codigo"] in incluir]
+        filas = [f for f in self._analisis.filas if f["Origen"] in incluir]
         if len(filas) != len(codigos):
             raise ValueError("Hay códigos repetidos o ajenos a esta lista.")
         return filas
@@ -152,6 +153,10 @@ class PreciosMixin:
             filas = self._seleccion(analisis_id, codigos)
             if not filas:
                 raise ValueError("Seleccioná al menos un producto.")
+            if any(f["Pendiente"] for f in filas):
+                raise ValueError("Confirmá las coincidencias sugeridas o excluilas.")
+            if len({f["Codigo"] for f in filas}) != len(filas):
+                raise ValueError("Dos filas apuntan al mismo producto. Elegí solo una.")
             analisis = self._analisis
             if analisis.iva is not None and analisis.iva != db.configuracion()["iva"]:
                 raise ValueError("El IVA cambió. Volvé a analizar la lista.")

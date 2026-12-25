@@ -22,7 +22,7 @@ function Counter({value, format}) {
   return format(n)
 }
 
-function VentasSemana({ dias, tickets, historial }) {
+function VentasSemana({ profit, dias, tickets, historial }) {
   const max = Math.max(...dias.map(([, total]) => total))
   const escala = 10 ** Math.floor(Math.log10(max || 1))
   const techo = Math.ceil((max || 1) / escala) * escala
@@ -40,7 +40,7 @@ function VentasSemana({ dias, tickets, historial }) {
       <div className="columns">
         {dias.map(([iso, valor], i) => {
           const date = fechaLocal(iso)
-          const label = fechaLarga.format(date) + ' · ' + moneda(valor) + ' · ' + (tickets[iso] || 0) + ' tickets'
+          const label = fechaLarga.format(date) + ' · ' + moneda(valor) + ' · ' + (tickets[iso] || 0) + ' tickets · Ganancia estimada ' + moneda(profit[iso]||0)
           return <div key={iso} className="column"  aria-label={label} tabIndex={0}>
             {valor > 0 && <div className={'bar' + (i === 6 ? ' today' : '')} style={{ height: valor / techo * 100 + '%' }}>
               {valor > 0 && <span className="bar-value">{valor >= 100000 ? corto.format(valor) : entero.format(valor)}</span>}
@@ -127,8 +127,12 @@ export default function Home({ revision, navigate, alertas, onChange, replenish 
         </Tag>
       })}
     </div>
+    <div className="capital-strip panel">
+      <span>Capital invertido en stock <b>{moneda(datos.capital)}</b></span>
+      <span>Ganancia potencial <b>{moneda(datos.potencial)}</b></span>
+    </div>
     <div className="home-details">
-      <VentasSemana tickets={datos.tickets} dias={datos.dias} historial={() => navigate('Historial')} />
+      <VentasSemana profit={datos.ganancias} tickets={datos.tickets} dias={datos.dias} historial={() => navigate('Historial')} />
       <MasVendidos caja={()=>navigate('Caja Rápida')} productos={datos.top} />
     </div>
     <Criticos replenish={replenish} productos={datos.criticos} alertas={alertas} />

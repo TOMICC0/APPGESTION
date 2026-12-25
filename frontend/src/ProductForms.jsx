@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Archive, ArrowRight, Check, Minus, Package, Plus, RotateCcw } from 'lucide-react'
-import { call, mensaje } from './bridge'
+import { call, mensaje, moneda } from './bridge'
 import { CloseButton, Modal } from './Controls'
 
 function Field({ label, money, ...props }) {
@@ -13,11 +13,12 @@ function Field({ label, money, ...props }) {
   </label>
 }
 
-function Footer({ busy, close, error, action, danger, disabled = false }) {
+function Footer({ another, busy, close, error, action, danger, disabled = false }) {
   return <footer className="form-footer">
     {error && <div role="alert" className="form-error">{error}</div>}
     <div className="flex justify-end gap-2.5">
       <button type="button" className="btn" disabled={busy} onClick={close}>Cancelar</button>
+      {another && <button className="btn" type="submit" value="another" disabled={busy}>Guardar y crear otro</button>}
       <button type="submit" disabled={busy || disabled} className={'btn ' + (danger ? 'danger' : 'primary')}>
         {!danger && <Check size={16} />}{busy ? 'Guardando…' : action}
       </button>
@@ -25,14 +26,27 @@ function Footer({ busy, close, error, action, danger, disabled = false }) {
   </footer>
 }
 
-function ProductForm({ product, categories, close, submit, busy, error }) {
+function ProductForm({ margin, product, categories, close, submit, busy, error }) {
+  const [cost,setCost]=useState(String(product?.costo_actual??''))
+  const [price,setPrice]=useState(String(product?.precio_venta??''))
+  const c=Number(cost.replace(',','.')), p=Number(price.replace(',','.'))
+  const suggestion=Number.isFinite(c) && c>=0 ? (c*(1+Number(margin)/100)).toFixed(2) : null
   const editing = !!product
   const title = editing ? 'Editar producto' : 'Nuevo producto'
   function save(e) {
     e.preventDefault()
     const values = Object.fromEntries(new FormData(e.currentTarget))
     const request = editing ? ['editar_producto', product.codigo, values] : ['crear_producto', values]
-    submit(request, editing ? 'Producto actualizado' : 'Producto creado', !editing)
+    const form = e.currentTarget
+    values.favorito = !!values.favorito
+    const again = e.nativeEvent.submitter?.value==='another'
+    submit(request, editing ? 'Producto actualizado' : 'Producto creado', !editing, again ? ()=>{
+      form.reset()
+      setCost('')
+      setPrice('')
+      for(const key of ['proveedor','marca','categoria','unidad']) form.elements[key].value = values[key]
+      form.elements.codigo.focus()
+    }:null)
   }
   return <Modal title={title} drawer onClose={close} busy={busy}>
     <form onSubmit={save}>
@@ -49,19 +63,27 @@ function ProductForm({ product, categories, close, submit, busy, error }) {
           <Field label="Marca" name="marca" defaultValue={product?.marca} />
           <Field label="Unidad" name="unidad" defaultValue={product?.unidad} placeholder="Ej. unidad, kg, m" />
         </div>
-        <Field label="Proveedor" name="proveedor" defaultValue={product?.proveedor} />
+        <div className="form-grid">
+          <Field label="Proveedor" name="proveedor" defaultValue={product?.proveedor} />
+          <Field label="Código de barras" name="codigo_barras" defaultValue={product?.codigo_barras}/>
+        </div>
+        <label className="flex items-center gap-2"><input type="checkbox" name="favorito" defaultChecked={!!product?.favorito}/>Destacar en Favoritos de Caja Rápida</label>
         <h3>Precios y existencias</h3>
         <div className="form-grid">
-          <Field label="Costo" name="costo_actual" money inputMode="decimal" defaultValue={product?.costo_actual}
+          <Field label="Costo" name="costo_actual" money inputMode="decimal" value={cost} onChange={e=>setCost(e.target.value)}
             placeholder="0,00" required />
-          <Field label="Precio de venta" name="precio_venta" money inputMode="decimal" defaultValue={product?.precio_venta}
+          <Field label="Precio de venta" name="precio_venta" money inputMode="decimal" value={price} onChange={e=>setPrice(e.target.value)}
             placeholder="0,00" required />
           <Field label="Stock mínimo" name="stock_minimo" type="number" min="0" step="1" defaultValue={product?.stock_minimo ?? 5} required />
           <Field label="Stock actual" readOnly value={product?.stock_actual ?? 0} />
         </div>
+        <div className="pro-line">
+          <button className="link-action" type="button" disabled={!suggestion} onClick={()=>setPrice(suggestion)}>Sugerido {suggestion?moneda(suggestion):'—'}</button>
+          <span>Margen real {p>0 && Number.isFinite(c)?((p-c)/p*100).toFixed(1)+'%':'—'}</span>
+        </div>
         <p className="field-note">Usá «Ajustar stock» para registrar las entradas y salidas con su motivo.</p>
       </div>
-      <Footer {...{ busy, close, error }} action={editing ? 'Guardar cambios' : 'Crear producto'} />
+      <Footer another={!editing} {...{ busy, close, error }} action={editing ? 'Guardar cambios' : 'Crear producto'} />
     </form>
   </Modal>
 }
@@ -133,16 +155,17 @@ function ArchiveForm({ product, close, submit, busy, error }) {
   </Modal>
 }
 
-export default function ProductForms({ action, product, close, saved, categories, reasons, optimistic }) {
+export default function ProductForms({ margin, again, action, product, close, saved, categories, reasons, optimistic }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  async function submit(request, success, created = false) {
+  async function submit(request, success, created = false, reset=null) {
     if (busy) return
     setBusy(true)
     setError('')
     const undo = action === 'adjust' ? optimistic(request[1],request[2]) : null
     try {
       const result = await call(...request)
+      if(reset) {setBusy(false);reset();again(success);return}
       saved(success, created ? result : null, result.token)
     } catch (err) {
       undo?.()
@@ -151,5 +174,5 @@ export default function ProductForms({ action, product, close, saved, categories
     }
   }
   const Form = action === 'adjust' ? AdjustForm : action === 'archive' || action === 'restore' ? ArchiveForm : ProductForm
-  return <Form {...{ product, close, submit, busy, error, categories, reasons }} />
+  return <Form {...{ margin, product, close, submit, busy, error, categories, reasons }} />
 }

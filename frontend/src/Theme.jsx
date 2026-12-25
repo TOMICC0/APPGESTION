@@ -74,7 +74,7 @@ export function ThemeProvider({ initial, children }) {
 
   return <Theme.Provider value={{ design, brand, dark, update, saving, error, retry: flush }}>
     {children}
-    <Toaster position="bottom-right" theme={dark ? 'dark' : 'light'} richColors closeButton duration={3000} />
+    <Toaster position="bottom-left" theme={dark ? 'dark' : 'light'} richColors closeButton duration={3000} />
   </Theme.Provider>
 }
 

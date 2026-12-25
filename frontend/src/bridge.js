@@ -29,7 +29,7 @@ export const estados = {
 }
 
 export const inicial = {
-  buscar: '', categoria: '', estado: 'todos',
+  activos:true, favoritos: false, buscar: '', categoria: '', estado: 'todos',
   orden: 'producto', descendente: false, pagina: 1, limite: 25,
 }
 
@@ -47,12 +47,15 @@ export function mensaje(error) {
 }
 
 const cache = new Map()
-const reads = new Set(['inicio','resumen','listar_productos','catalogo_caja','historial_ventas','perfiles_precios','detalle_venta'])
+const reads = new Set(['listar_clientes','presupuestos','estado_caja','ficha_cliente','inicio','resumen','listar_productos','catalogo_caja','historial_ventas','perfiles_precios','detalle_venta'])
 const stock = ['inicio','resumen','listar_productos','catalogo_caja']
+const business = ['listar_clientes','estado_caja','presupuestos','ficha_cliente']
 const mutations = {
+  guardar_cliente: business, registrar_entrega: business, guardar_presupuesto: business, operar_caja: business,
+  favorito_caja: stock, editar_celda: stock, lote_productos: stock,
   crear_producto: stock, editar_producto: stock, ajustar_stock: stock, archivar_producto: stock,
-  deshacer_accion: [...stock, 'historial_ventas', 'detalle_venta'],
-  confirmar_venta: [...stock,'historial_ventas'], anular_venta: [...stock,'historial_ventas'],
+  deshacer_accion: [...stock,...business, 'historial_ventas', 'detalle_venta'],
+  confirmar_venta: [...stock,...business,'historial_ventas'], anular_venta: [...stock,...business,'historial_ventas'],
   aplicar_precios: stock, deshacer_precios: stock, guardar_perfil_precios: ['perfiles_precios'],
 }
 export function invalidate(names) {

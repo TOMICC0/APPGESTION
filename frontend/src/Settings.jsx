@@ -12,7 +12,9 @@ import './settings.css'
 import { Operators } from './Operators'
 import DataTools from './DataTools'
 
+import { PosSettings } from './PosTools'
 const tabs = [
+  ['pos', ReceiptText, 'Caja Rápida'],
   ['brand', Palette, 'Apariencia y Marca'],
   ['ticket', ReceiptText, 'Diseño de Ticket'],
   ['operators', UsersRound, 'Perfiles y Usuarios'],
@@ -53,7 +55,7 @@ export function Updates({ info, children, notify }) {
     try {
       const latest = await call('buscar_actualizacion')
       if (latest) setRelease(latest)
-      else if (!automatic) notify('No se encontraron versiones más recientes para v7.')
+      else if (!automatic) notify('No se encontraron versiones más recientes para v8.')
     } catch (err) {
       if (!automatic) notify(mensaje(err), true)
     } finally { setBusy(false) }
@@ -143,6 +145,7 @@ export default function Settings({ info, notify, configure, restore, check, chec
     </div>
     {(error || designError) && <p role="alert" className="form-error">{error || designError}</p>}
     {tab === 'brand' && <Appearance />}
+    {tab === 'pos' && <PosSettings {...{info,notify,configure}}/>}
     {tab === 'ticket' && <ReceiptEditor />}
     {tab === 'operators' && <Operators {...{session, changeSession, notify}} />}
     {tab === 'data' && <DataTools {...{active, disabled, busy, run, restore, notify}} />}
